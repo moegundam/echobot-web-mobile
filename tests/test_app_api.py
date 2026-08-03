@@ -8447,6 +8447,111 @@ class AppApiTests(unittest.TestCase):
             self.assertEqual("done", final.json()["response"])
             self.assertEqual("done", final.json()["response_content"])
 
+    def test_chat_job_response_keeps_approval_and_user_input_distinct(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            app = create_app(
+                runtime_options=RuntimeOptions(
+                    workspace=workspace,
+                    no_tools=True,
+                    no_skills=True,
+                    no_memory=True,
+                    no_heartbeat=True,
+                ),
+                channel_config_path=workspace / ".echobot" / "channels.json",
+                context_builder=build_test_context,
+            )
+            timestamp = "2026-08-03T00:00:00+00:00"
+            pending_approval = {
+                "approval_id": "approval-123",
+                "tool_name": "shell",
+                "api_key": "approval-payload-secret",
+            }
+            pending_user_input = {
+                "prompt": "Choose a deployment target.",
+                "choices": ["staging", "production"],
+                "why_needed": "The target is required before continuing.",
+            }
+            unrelated_secret = "unrelated-provider-secret"
+            jobs = {
+                "approval-job": SimpleNamespace(
+                    job_id="approval-job",
+                    session_name="demo",
+                    prompt="Deploy the release",
+                    immediate_response="working",
+                    role_name="default",
+                    status="waiting_for_approval",
+                    attempt=1,
+                    retry_of_job_id=None,
+                    final_response="Tool execution is waiting for operator approval.",
+                    final_response_content="",
+                    error="",
+                    steps=2,
+                    pending_user_input=None,
+                    pending_approval=pending_approval,
+                    created_at=timestamp,
+                    started_at=timestamp,
+                    finished_at="",
+                    updated_at=timestamp,
+                    provider_api_key=unrelated_secret,
+                ),
+                "input-job": SimpleNamespace(
+                    job_id="input-job",
+                    session_name="demo",
+                    prompt="Deploy the release",
+                    immediate_response="working",
+                    role_name="default",
+                    status="waiting_for_input",
+                    attempt=1,
+                    retry_of_job_id=None,
+                    final_response="Choose a deployment target.",
+                    final_response_content="",
+                    error="",
+                    steps=2,
+                    pending_user_input=pending_user_input,
+                    pending_approval=None,
+                    created_at=timestamp,
+                    started_at=timestamp,
+                    finished_at="",
+                    updated_at=timestamp,
+                    provider_api_key=unrelated_secret,
+                ),
+            }
+
+            with TestClient(app) as client:
+                runtime = client.app.state.runtime
+                runtime.chat_service.get_job = AsyncMock(
+                    side_effect=lambda job_id: jobs.get(job_id),
+                )
+                approval_response = client.get("/api/chat/jobs/approval-job")
+                input_response = client.get("/api/chat/jobs/input-job")
+
+            self.assertEqual(200, approval_response.status_code)
+            self.assertEqual(200, input_response.status_code)
+            approval_payload = approval_response.json()
+            input_payload = input_response.json()
+            self.assertEqual("waiting_for_approval", approval_payload["status"])
+            self.assertIn("pending_approval", approval_payload)
+            self.assertEqual(
+                {
+                    "approval_id": "approval-123",
+                    "tool_name": "shell",
+                },
+                approval_payload["pending_approval"],
+            )
+            self.assertIsNone(approval_payload["pending_user_input"])
+            self.assertEqual("", approval_payload["finished_at"])
+            self.assertEqual(pending_user_input, input_payload["pending_user_input"])
+            self.assertIn("pending_approval", input_payload)
+            self.assertIsNone(input_payload["pending_approval"])
+            self.assertNotIn(
+                unrelated_secret,
+                approval_response.text + input_response.text,
+            )
+            self.assertNotIn("approval-payload-secret", approval_response.text)
+            self.assertNotIn("provider_api_key", approval_payload)
+            self.assertNotIn("provider_api_key", input_payload)
+
     def test_chat_endpoint_can_disable_agent_ack(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             workspace = Path(temp_dir)

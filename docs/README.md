@@ -43,6 +43,7 @@
 - [Security scan record, 2026-06-02](./security/echobot-security-scan-record-2026-06-02.md)
 - [Modular runtime foundation, 2026-07-20](./architecture/modular-runtime-foundation-2026-07-20.md)
 - [Modular API review, 2026-07-20](./architecture/modular-api-review-2026-07-20.md)
+- [OpenHuman-inspired PR1/PR2 hardening record, 2026-08-03](./implementation/openhuman-hardening-pr1-pr2-2026-08-03.md)
 
 ### 文件檢查
 
@@ -95,6 +96,7 @@ These dated files are snapshots for traceability only:
 - [Security scan record, 2026-06-02](./security/echobot-security-scan-record-2026-06-02.md)
 - [Modular runtime foundation, 2026-07-20](./architecture/modular-runtime-foundation-2026-07-20.md)
 - [Modular API review, 2026-07-20](./architecture/modular-api-review-2026-07-20.md)
+- [OpenHuman-inspired PR1/PR2 hardening record, 2026-08-03](./implementation/openhuman-hardening-pr1-pr2-2026-08-03.md)
 
 ### Documentation Check
 

@@ -624,6 +624,7 @@ class ConversationCoordinator:
                 execution.agent_result.outbound_content_blocks or []
             )
             awaiting_user_input = execution.agent_result.status == "waiting_for_input"
+            awaiting_approval = execution.agent_result.status == "waiting_for_approval"
             scheduled_job = _extract_scheduled_cron_job(
                 execution.agent_result.new_messages,
             )
@@ -636,13 +637,17 @@ class ConversationCoordinator:
                 is_error=False,
                 scheduled_job=scheduled_job,
                 outbound_content_blocks=outbound_content_blocks,
-                bypass_roleplay=awaiting_user_input,
+                bypass_roleplay=awaiting_user_input or awaiting_approval,
                 direct_response_content=(
                     execution.agent_result.response.message.content
-                    if awaiting_user_input
+                    if awaiting_user_input or awaiting_approval
                     else ""
                 ),
-                pending_user_input=execution.agent_result.pending_user_input,
+                pending_user_input=(
+                    execution.agent_result.pending_user_input
+                    if awaiting_user_input
+                    else None
+                ),
                 response_language=response_language,
                 roleplay_engine=roleplay_engine,
             )
@@ -653,6 +658,14 @@ class ConversationCoordinator:
                     final_response_content=final_content,
                     steps=execution.agent_result.steps,
                     pending_user_input=execution.agent_result.pending_user_input,
+                )
+            elif awaiting_approval:
+                job = await self._jobs.set_waiting_for_approval(
+                    job_id,
+                    final_response=final_text,
+                    final_response_content=final_content,
+                    steps=execution.agent_result.steps,
+                    pending_approval=execution.agent_result.pending_user_input,
                 )
             else:
                 job = await self._jobs.set_completed(
@@ -712,6 +725,7 @@ class ConversationCoordinator:
                 error=job.error,
                 steps=job.steps,
                 pending_user_input=job.pending_user_input,
+                pending_approval=job.pending_approval,
                 response_language=job.response_language,
             )
         )

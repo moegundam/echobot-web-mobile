@@ -20,7 +20,17 @@ from echobot.orchestration.jobs import JOB_CANCELLED_TEXT
 from echobot.providers.base import LLMProvider
 from echobot.runtime.session_runner import SessionAgentRunner
 from echobot.runtime.sessions import SessionStore
-from echobot.tools import RequestUserInputTool, ToolRegistry
+from echobot.tools import (
+    ApprovalRequestStore,
+    BaseTool,
+    RequestUserInputTool,
+    ToolDescriptor,
+    ToolExecutionContext,
+    ToolPermission,
+    ToolPolicy,
+    ToolRegistry,
+    ToolRisk,
+)
 
 
 class FakeRoleplayProvider(LLMProvider):
@@ -179,6 +189,51 @@ class AskThenContinueProvider(LLMProvider):
             message=LLMMessage(role="assistant", content="done-after-input"),
             model="continue-model",
         )
+
+
+class ApprovalToolProvider(LLMProvider):
+    async def generate(
+        self,
+        messages,
+        *,
+        tools=None,
+        tool_choice=None,
+        temperature=None,
+        max_tokens=None,
+    ) -> LLMResponse:
+        del messages, tools, tool_choice, temperature, max_tokens
+        tool_calls = [
+            ToolCall(
+                id="call_write",
+                name="write_fixture",
+                arguments='{"value":"updated"}',
+            )
+        ]
+        return LLMResponse(
+            message=LLMMessage(role="assistant", content="", tool_calls=tool_calls),
+            model="approval-tool-model",
+            tool_calls=tool_calls,
+        )
+
+
+class WriteFixtureTool(BaseTool):
+    name = "write_fixture"
+    description = "Write a test fixture."
+    parameters = {
+        "type": "object",
+        "properties": {"value": {"type": "string"}},
+        "required": ["value"],
+        "additionalProperties": False,
+    }
+    tool_descriptor = ToolDescriptor(
+        name=name,
+        risk=ToolRisk.WRITE,
+        permissions=frozenset({ToolPermission.WRITE_WORKSPACE}),
+        source="test",
+    )
+
+    async def run(self, arguments):
+        return {"value": str(arguments.get("value", ""))}
 
 
 class ConversationCoordinatorTests(unittest.IsolatedAsyncioTestCase):
@@ -379,6 +434,48 @@ class ConversationCoordinatorTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual("done", second_job.final_response)
             self.assertNotIn("pending_user_input", session.metadata)
 
+    async def test_background_job_can_pause_for_tool_approval(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            approvals = ApprovalRequestStore(workspace / "approvals.json")
+            coordinator, _session_store = self._build_coordinator(
+                workspace,
+                agent_provider=ApprovalToolProvider(),
+                tool_registry_factory=lambda session_name, _scheduled: ToolRegistry(
+                    [WriteFixtureTool()],
+                    policy=ToolPolicy(),
+                    execution_context=ToolExecutionContext(
+                        user_id="test-user",
+                        access_role="operator",
+                        session_name=session_name,
+                        run_id="test-run",
+                    ),
+                    approval_store=approvals,
+                ),
+            )
+
+            result = await coordinator.handle_user_turn(
+                "demo",
+                "Please set a cron reminder",
+            )
+            job = await self._wait_for_job_to_settle(
+                coordinator,
+                result.job_id or "",
+            )
+            counts = await coordinator.job_counts()
+            await coordinator.close()
+
+            assert job is not None
+            self.assertEqual("waiting_for_approval", job.status)
+            self.assertIsNone(job.pending_user_input)
+            self.assertIsNotNone(job.pending_approval)
+            assert job.pending_approval is not None
+            self.assertEqual("write_fixture", job.pending_approval["tool_name"])
+            self.assertTrue(str(job.pending_approval["approval_id"]))
+            self.assertEqual("", job.finished_at)
+            self.assertEqual(1, counts["waiting_for_approval"])
+            self.assertNotEqual("completed", job.status)
+
     async def test_job_store_restores_running_job_as_failed_after_restart(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             store_path = Path(temp_dir) / "jobs.json"
@@ -398,6 +495,46 @@ class ConversationCoordinatorTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual("failed", restored.status)
             self.assertEqual("任务因 EchoBot 重启而中断。", restored.final_response)
             self.assertEqual("任务因 EchoBot 重启而中断。", restored.error)
+
+    async def test_job_store_preserves_waiting_for_approval_after_restart(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            store_path = Path(temp_dir) / "jobs.json"
+            store = ConversationJobStore(store_path)
+            created = await store.create(
+                session_name="demo",
+                prompt="Please update the fixture",
+                immediate_response="working",
+                role_name="default",
+            )
+            waiting = await store.set_waiting_for_approval(
+                created.job_id,
+                final_response="Tool execution is waiting for operator approval.",
+                steps=1,
+                pending_approval={
+                    "approval_id": "approval-1",
+                    "tool_name": "write_fixture",
+                    "api_key": "must-not-be-persisted",
+                },
+            )
+
+            reloaded_store = ConversationJobStore(store_path)
+            restored = await reloaded_store.get(created.job_id)
+            counts = await reloaded_store.counts()
+
+            self.assertIsNotNone(waiting)
+            self.assertIsNotNone(restored)
+            assert restored is not None
+            self.assertEqual("waiting_for_approval", restored.status)
+            self.assertIsNone(restored.pending_user_input)
+            self.assertEqual(
+                {
+                    "approval_id": "approval-1",
+                    "tool_name": "write_fixture",
+                },
+                restored.pending_approval,
+            )
+            self.assertEqual("", restored.finished_at)
+            self.assertEqual(1, counts["waiting_for_approval"])
 
     async def test_job_store_persists_concurrent_creates_without_losing_jobs(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

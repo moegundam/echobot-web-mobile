@@ -19,8 +19,10 @@ from ..runtime.sessions import ChatSession
 
 JOB_CANCELLED_TEXT = "后台任务已停止。"
 JOB_INTERRUPTED_TEXT = "任务因 EchoBot 重启而中断。"
+JOB_INVALID_APPROVAL_TEXT = "Stored approval state is invalid."
 RETRYABLE_JOB_STATUSES = frozenset({"failed", "cancelled"})
 ACTIVE_JOB_STATUSES = frozenset({"running"})
+PENDING_APPROVAL_FIELDS = ("approval_id", "tool_name")
 
 
 @dataclass(slots=True)
@@ -61,6 +63,7 @@ class ConversationJob:
     error: str = ""
     steps: int = 0
     pending_user_input: dict[str, object] | None = None
+    pending_approval: dict[str, object] | None = None
 
 
 CompletionCallback = Callable[[ConversationJob], Awaitable[None]]
@@ -139,6 +142,7 @@ class ConversationJobStore:
             job.steps = steps
             job.error = ""
             job.pending_user_input = None
+            job.pending_approval = None
             await self._persist_locked()
             return _copy_job(job)
 
@@ -163,6 +167,7 @@ class ConversationJobStore:
             job.error = error
             job.steps = steps
             job.pending_user_input = None
+            job.pending_approval = None
             await self._persist_locked()
             return _copy_job(job)
 
@@ -186,6 +191,7 @@ class ConversationJobStore:
             job.error = ""
             job.steps = steps
             job.pending_user_input = None
+            job.pending_approval = None
             await self._persist_locked()
             return _copy_job(job)
 
@@ -204,12 +210,38 @@ class ConversationJobStore:
                 return None
             job.status = "waiting_for_input"
             job.updated_at = _now_text()
-            job.finished_at = job.updated_at
+            job.finished_at = ""
             job.final_response = final_response
             job.final_response_content = normalize_message_content(final_response_content)
             job.error = ""
             job.steps = steps
             job.pending_user_input = dict(pending_user_input or {})
+            job.pending_approval = None
+            await self._persist_locked()
+            return _copy_job(job)
+
+    async def set_waiting_for_approval(
+        self,
+        job_id: str,
+        *,
+        final_response: str,
+        final_response_content: MessageContent = "",
+        steps: int = 0,
+        pending_approval: dict[str, object] | None = None,
+    ) -> ConversationJob | None:
+        async with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                return None
+            job.status = "waiting_for_approval"
+            job.updated_at = _now_text()
+            job.finished_at = ""
+            job.final_response = final_response
+            job.final_response_content = normalize_message_content(final_response_content)
+            job.error = ""
+            job.steps = steps
+            job.pending_user_input = None
+            job.pending_approval = _normalize_pending_approval(pending_approval)
             await self._persist_locked()
             return _copy_job(job)
 
@@ -218,6 +250,7 @@ class ConversationJobStore:
             result = {
                 "running": 0,
                 "waiting_for_input": 0,
+                "waiting_for_approval": 0,
                 "completed": 0,
                 "failed": 0,
                 "cancelled": 0,
@@ -272,14 +305,14 @@ class ConversationJobStore:
             raise ValueError("任务记录文件必须是 JSON 对象")
 
         jobs: dict[str, ConversationJob] = {}
-        recovered_running_job = False
+        recovered_job_state = False
         now_text = _now_text()
         for item in payload.get("jobs", []):
             if not isinstance(item, dict):
                 continue
             job = _job_from_dict(item)
             if job.status in ACTIVE_JOB_STATUSES:
-                recovered_running_job = True
+                recovered_job_state = True
                 job.status = "failed"
                 job.updated_at = now_text
                 job.finished_at = now_text
@@ -290,9 +323,19 @@ class ConversationJobStore:
                 if not message_content_to_text(job.final_response_content).strip():
                     job.final_response_content = JOB_INTERRUPTED_TEXT
                 job.pending_user_input = None
+                job.pending_approval = None
+            elif job.status == "waiting_for_approval" and job.pending_approval is None:
+                recovered_job_state = True
+                job.status = "failed"
+                job.updated_at = now_text
+                job.finished_at = now_text
+                job.error = JOB_INVALID_APPROVAL_TEXT
+                job.final_response = JOB_INVALID_APPROVAL_TEXT
+                job.final_response_content = JOB_INVALID_APPROVAL_TEXT
+                job.pending_user_input = None
             jobs[job.job_id] = job
 
-        if recovered_running_job:
+        if recovered_job_state:
             self._save_jobs(jobs)
         return jobs
 
@@ -364,6 +407,11 @@ def _copy_job(job: ConversationJob) -> ConversationJob:
             if job.pending_user_input is not None
             else None
         ),
+        pending_approval=(
+            dict(job.pending_approval)
+            if job.pending_approval is not None
+            else None
+        ),
     )
 
 
@@ -397,6 +445,11 @@ def _job_to_dict(job: ConversationJob) -> dict[str, object]:
         "pending_user_input": (
             dict(job.pending_user_input)
             if job.pending_user_input is not None
+            else None
+        ),
+        "pending_approval": (
+            dict(job.pending_approval)
+            if job.pending_approval is not None
             else None
         ),
     }
@@ -434,7 +487,33 @@ def _job_from_dict(data: dict[str, Any]) -> ConversationJob:
             if isinstance(data.get("pending_user_input"), dict)
             else None
         ),
+        pending_approval=(
+            _normalize_pending_approval(data.get("pending_approval"), required=False)
+        ),
     )
+
+
+def _normalize_pending_approval(
+    value: object,
+    *,
+    required: bool = True,
+) -> dict[str, object] | None:
+    if not isinstance(value, dict):
+        if required:
+            raise ValueError("Pending approval metadata is required")
+        return None
+
+    normalized = {
+        field_name: str(value.get(field_name, "")).strip()
+        for field_name in PENDING_APPROVAL_FIELDS
+    }
+    if not all(normalized.values()):
+        if required:
+            raise ValueError(
+                "Pending approval metadata requires approval_id and tool_name"
+            )
+        return None
+    return normalized
 
 
 def _copy_string_mapping_list(values: object) -> list[dict[str, str]]:

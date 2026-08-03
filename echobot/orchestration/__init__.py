@@ -1,6 +1,16 @@
 from .coordinator import ConversationCoordinator
 from .decision import DecisionEngine, RouteDecision
 from .jobs import ConversationJob, ConversationJobStore, OrchestratedTurnResult
+from .durable_runs import (
+    DurableAgentRun,
+    DurableRunEngine,
+    DurableRunIntegrityError,
+    DurableRunLeaseConflict,
+    DurableRunReconciliationRequired,
+    DurableRunStep,
+    DurableRunStore,
+    RunStepDefinition,
+)
 from .roleplay import RoleplayEngine
 from .route_modes import (
     DEFAULT_ROUTE_MODE,
@@ -21,6 +31,13 @@ from .roles import (
 from .turn_runtime import ConversationTurnRuntime, TurnRuntimeResolver
 
 __all__ = [
+    "DurableAgentRun",
+    "DurableRunEngine",
+    "DurableRunIntegrityError",
+    "DurableRunLeaseConflict",
+    "DurableRunReconciliationRequired",
+    "DurableRunStep",
+    "DurableRunStore",
     "ConversationCoordinator",
     "ConversationTurnRuntime",
     "ConversationJob",
@@ -29,6 +46,7 @@ __all__ = [
     "DEFAULT_ROLE_NAME",
     "DecisionEngine",
     "OrchestratedTurnResult",
+    "RunStepDefinition",
     "RoleCard",
     "RoleCardRegistry",
     "RoleplayEngine",

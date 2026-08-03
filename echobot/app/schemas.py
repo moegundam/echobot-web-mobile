@@ -149,6 +149,13 @@ class ChatResponse(BaseModel):
     role_name: str = "default"
 
 
+class ChatJobPendingApprovalModel(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    approval_id: str = Field(..., min_length=1, max_length=128)
+    tool_name: str = Field(..., min_length=1, max_length=128)
+
+
 class ChatJobResponse(BaseModel):
     job_id: str
     session_name: str
@@ -163,6 +170,7 @@ class ChatJobResponse(BaseModel):
     error: str = ""
     steps: int = 0
     pending_user_input: dict[str, Any] | None = None
+    pending_approval: ChatJobPendingApprovalModel | None = None
     created_at: str
     started_at: str
     finished_at: str = ""

@@ -302,6 +302,7 @@ def _build_chat_job_response(job) -> ChatJobResponse:
         error=job.error,
         steps=job.steps,
         pending_user_input=job.pending_user_input,
+        pending_approval=job.pending_approval,
         created_at=job.created_at,
         started_at=job.started_at,
         finished_at=job.finished_at,
