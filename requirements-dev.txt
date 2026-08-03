@@ -1852,6 +1852,10 @@ secretstorage==3.5.0 ; sys_platform == 'linux' \
     --hash=sha256:0ce65888c0725fcb2c5bc0fdb8e5438eece02c523557ea40ce0703c266248137 \
     --hash=sha256:f04b8e4689cbce351744d5537bf6b1329c6fc68f91fa666f60a380edddcd11be
     # via keyring
+setuptools==83.0.0 \
+    --hash=sha256:025bccbbf0fa05b6192bc64ae1e7b16e001fd6d6d4d5de03c97b1c1ade523bef \
+    --hash=sha256:29b23c360f22f414dc7336bb39178cc7bcbf6021ed2733cde173f09dba19abb3
+    # via -r requirements.in
 sherpa-onnx==1.13.0 \
     --hash=sha256:0728f1bdaf729c493b7d46db9b6ad94a6ad3d52066662eeeeac0822f4ca29bcf \
     --hash=sha256:0852a920b8ef1b3809cb28e39f58d3e6a6d0610582712dd67d67d71fbd64fff6 \
