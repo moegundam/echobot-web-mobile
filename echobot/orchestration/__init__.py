@@ -34,7 +34,11 @@ from .roles import (
     role_name_from_metadata,
     set_role_name,
 )
-from .turn_runtime import ConversationTurnRuntime, TurnRuntimeResolver
+from .turn_runtime import (
+    ConversationTurnRuntime,
+    TurnRuntimeResolver,
+    apply_session_policy,
+)
 
 __all__ = [
     "DurableAgentRun",
@@ -71,4 +75,5 @@ __all__ = [
     "set_route_mode",
     "set_role_name",
     "TurnRuntimeResolver",
+    "apply_session_policy",
 ]

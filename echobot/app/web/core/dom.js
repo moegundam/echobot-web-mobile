@@ -85,6 +85,7 @@ export const DOM = {
     roleSidebarToggle: document.getElementById("role-sidebar-toggle"),
     roleStatus: document.getElementById("role-status"),
     routeModeSelect: document.getElementById("route-mode-select"),
+    sessionPrivacyModeCheckbox: document.getElementById("session-privacy-mode-checkbox"),
     runtimePanel: document.getElementById("runtime-panel"),
     runtimeResetButton: document.getElementById("runtime-reset-button"),
     runStatus: document.getElementById("run-status"),

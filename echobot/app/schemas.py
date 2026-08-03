@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from ..orchestration import (
     DEFAULT_ROUTE_MODE,
@@ -584,6 +584,7 @@ class SessionRuntimeContextResponse(StrictSchemaModel):
     session_name: str = "default"
     role_name: str = "default"
     route_mode: RouteMode = DEFAULT_ROUTE_MODE
+    privacy_mode: bool = False
     character: SessionCharacterRuntimeModel | None = None
     llm_model: LLMModelAdminModel | None = None
     voice_profile: VoiceProfileAdminModel | None = None
@@ -593,6 +594,7 @@ class SessionRuntimeContextResponse(StrictSchemaModel):
 
 
 class UpdateSessionRuntimeOverridesRequest(StrictSchemaModel):
+    privacy_mode: StrictBool | None = None
     role_name: str = Field(default="", max_length=128)
     route_mode: RouteMode | None = None
     model_profile_id: str = ""

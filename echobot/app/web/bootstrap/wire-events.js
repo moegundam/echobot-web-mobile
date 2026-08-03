@@ -181,6 +181,9 @@ export function wireAppEvents(features) {
     });
     bindOptionalAsyncChange(DOM.roleSelect, roles.handleRoleSelectionChange);
     bindOptionalAsyncChange(DOM.routeModeSelect, sessions.handleRouteModeChange);
+    bindOptionalChange(DOM.sessionPrivacyModeCheckbox, () => {
+        runtimeEdits.markRuntimeDirty();
+    });
     bindOptionalAsyncChange(DOM.delegatedAckCheckbox, layout.handleDelegatedAckToggle);
     bindOptionalAsyncChange(DOM.fileWriteEnabledCheckbox, layout.handleFileWriteToggle);
     bindOptionalAsyncChange(DOM.cronMutationEnabledCheckbox, layout.handleCronMutationToggle);

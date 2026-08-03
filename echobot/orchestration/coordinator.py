@@ -27,6 +27,7 @@ from ..runtime.session_runner import (
     SessionAgentRunner,
     continuation_response_sha256,
 )
+from ..runtime.session_policy import SessionExecutionPolicy
 from ..runtime.sessions import ChatSession, SessionStore, normalize_session_name
 from ..tools import ToolExecutionContext
 from ..tools import ApprovalRequest, ApprovalValidationError
@@ -52,7 +53,11 @@ from .route_modes import (
     set_route_mode,
 )
 from .roles import RoleCard, RoleCardRegistry, role_name_from_metadata, set_role_name
-from .turn_runtime import ConversationTurnRuntime, TurnRuntimeResolver
+from .turn_runtime import (
+    ConversationTurnRuntime,
+    TurnRuntimeResolver,
+    apply_session_policy,
+)
 
 
 BackgroundJobFactory = Callable[[], Awaitable[None]]
@@ -157,6 +162,7 @@ class ConversationCoordinator:
         completion_callback: CompletionCallback | None = None,
         retry_of_job_id: str | None = None,
         attempt: int = 1,
+        minimum_policy: SessionExecutionPolicy | None = None,
     ) -> OrchestratedTurnResult:
         return await self.handle_user_turn_stream(
             session_name,
@@ -171,6 +177,7 @@ class ConversationCoordinator:
             completion_callback=completion_callback,
             retry_of_job_id=retry_of_job_id,
             attempt=attempt,
+            minimum_policy=minimum_policy,
         )
 
     async def handle_user_turn_stream(
@@ -189,6 +196,7 @@ class ConversationCoordinator:
         on_chunk: StreamCallback | None = None,
         retry_of_job_id: str | None = None,
         attempt: int = 1,
+        minimum_policy: SessionExecutionPolicy | None = None,
     ) -> OrchestratedTurnResult:
         session_name = normalize_session_name(session_name)
         chunk_handler = on_chunk or _discard_stream_chunk
@@ -227,10 +235,28 @@ class ConversationCoordinator:
                 session.name,
             )
             role_card = self._resolve_turn_role(session, role_name)
+            pending_user_input = _pending_user_input_from_metadata(session.metadata)
+            effective_minimum_policy = minimum_policy
+            if pending_user_input is not None:
+                pending_policy = await _pending_user_input_job_policy(
+                    self._jobs,
+                    session.name,
+                    pending_user_input,
+                )
+                effective_minimum_policy = (
+                    pending_policy
+                    if effective_minimum_policy is None
+                    else effective_minimum_policy.strictest(pending_policy)
+                )
             turn_runtime = await self._resolve_turn_runtime(
                 session.name,
                 role_card.name,
             )
+            if effective_minimum_policy is not None:
+                turn_runtime = apply_session_policy(
+                    turn_runtime,
+                    effective_minimum_policy,
+                )
             decision_engine = self._decision_engine.for_provider(
                 turn_runtime.decision_provider,
             )
@@ -240,7 +266,6 @@ class ConversationCoordinator:
                 max_tokens=turn_runtime.max_tokens,
             )
             resolved_route_mode = self._resolve_turn_route_mode(session, route_mode)
-            pending_user_input = _pending_user_input_from_metadata(session.metadata)
             if pending_user_input is None:
                 decision = await decision_engine.decide(
                     prompt,
@@ -328,6 +353,7 @@ class ConversationCoordinator:
                     trace_run_id=trace_run_id,
                     attempt=attempt,
                     retry_of_job_id=retry_of_job_id,
+                    policy_snapshot=turn_runtime.policy.to_snapshot(),
                 )
             except AtomicWriteCommitUncertainError:
                 uncertain_job = await self._jobs.get(candidate_job_id)
@@ -534,6 +560,10 @@ class ConversationCoordinator:
             completion_callback=completion_callback,
             retry_of_job_id=job.job_id,
             attempt=job.attempt + 1,
+            minimum_policy=SessionExecutionPolicy.from_snapshot(
+                job.policy_snapshot,
+                fail_closed=True,
+            ),
         )
 
     async def get_job_trace(
@@ -829,6 +859,13 @@ class ConversationCoordinator:
                 current_job.session_name,
                 role_card.name,
             )
+            turn_runtime = apply_session_policy(
+                turn_runtime,
+                SessionExecutionPolicy.from_snapshot(
+                    current_job.policy_snapshot,
+                    fail_closed=True,
+                ),
+            )
             roleplay_engine = self._roleplay_engine.for_turn(
                 provider=turn_runtime.roleplay_provider,
                 temperature=turn_runtime.temperature,
@@ -849,6 +886,7 @@ class ConversationCoordinator:
                     temperature=turn_runtime.temperature,
                     max_tokens=turn_runtime.max_tokens,
                     provider=turn_runtime.agent_provider,
+                    privacy_mode=turn_runtime.policy.privacy_mode,
                 )
                 if outcome.execution is None:
                     return await self._persist_resumed_wait(
@@ -888,6 +926,9 @@ class ConversationCoordinator:
                             execution.agent_result.pending_user_input
                             if awaiting_user_input
                             else None
+                        ),
+                        pending_user_input_job_id=(
+                            current_job.job_id if awaiting_user_input else None
                         ),
                         response_language=current_job.response_language,
                         roleplay_engine=roleplay_engine,
@@ -1337,6 +1378,7 @@ class ConversationCoordinator:
                     session_name=session_name,
                     run_id=job_id,
                     route_mode=str(route_mode or "force_agent"),
+                    privacy_mode=turn_runtime.policy.privacy_mode,
                 ),
             }
             if turn_runtime.agent_provider is not None:
@@ -1378,6 +1420,7 @@ class ConversationCoordinator:
                     if awaiting_user_input
                     else None
                 ),
+                pending_user_input_job_id=(job_id if awaiting_user_input else None),
                 response_language=response_language,
                 roleplay_engine=roleplay_engine,
             )
@@ -1448,6 +1491,7 @@ class ConversationCoordinator:
                 route_mode=job.route_mode,
                 attempt=job.attempt,
                 retry_of_job_id=job.retry_of_job_id,
+                policy_snapshot=job.policy_snapshot,
                 image_urls=job.image_urls,
                 file_attachments=job.file_attachments,
                 final_response=job.final_response,
@@ -1474,6 +1518,7 @@ class ConversationCoordinator:
         bypass_roleplay: bool = False,
         direct_response_content: MessageContent = "",
         pending_user_input: dict[str, Any] | None = None,
+        pending_user_input_job_id: str | None = None,
         response_language: str | None = None,
         roleplay_engine: RoleplayEngine | None = None,
         idempotency_key: str | None = None,
@@ -1507,6 +1552,9 @@ class ConversationCoordinator:
                 pending_user_input
             )
             if normalized_pending_user_input is not None:
+                normalized_pending_user_input["job_id"] = str(
+                    pending_user_input_job_id or "",
+                ).strip()
                 session.metadata = _set_pending_user_input(
                     session.metadata,
                     normalized_pending_user_input,
@@ -1990,8 +2038,29 @@ def _build_agent_handoff_text(
     return "\n".join(lines).strip()
 
 
+async def _pending_user_input_job_policy(
+    job_store: ConversationJobStore,
+    session_name: str,
+    pending_user_input: dict[str, Any],
+) -> SessionExecutionPolicy:
+    job_id = str(pending_user_input.get("job_id", "")).strip()
+    job = await job_store.get(job_id) if job_id else None
+    if (
+        job is None
+        or job.session_name != normalize_session_name(session_name)
+        or job.status != "waiting_for_input"
+    ):
+        return SessionExecutionPolicy(privacy_mode=True)
+    return SessionExecutionPolicy.from_snapshot(
+        job.policy_snapshot,
+        fail_closed=True,
+    )
+
+
 def _normalize_pending_user_input(
     value: dict[str, Any] | None,
+    *,
+    include_job_id: bool = False,
 ) -> dict[str, Any] | None:
     if not isinstance(value, dict):
         return None
@@ -2012,6 +2081,8 @@ def _normalize_pending_user_input(
         "choices": choices,
         "why_needed": why_needed,
     }
+    if include_job_id:
+        normalized["job_id"] = str(value.get("job_id", "")).strip()
     return normalized
 
 
@@ -2023,7 +2094,7 @@ def _pending_user_input_from_metadata(
     value = metadata.get(PENDING_USER_INPUT_METADATA_KEY)
     if not isinstance(value, dict):
         return None
-    return _normalize_pending_user_input(dict(value))
+    return _normalize_pending_user_input(dict(value), include_job_id=True)
 
 
 def _set_pending_user_input(

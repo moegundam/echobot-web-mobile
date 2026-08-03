@@ -88,6 +88,7 @@ def build_runtime_composition(
     channel_config_path: str | Path | None = None,
     get_channel_status: ChannelStatusGetter | None = None,
     reload_channels: ChannelReload | None = None,
+    session_cleanup: Callable[[str], None] | None = None,
 ) -> RuntimeComposition:
     """Build the common runtime services for AppRuntime and user runtimes.
 
@@ -105,6 +106,7 @@ def build_runtime_composition(
         core_session_service,
         route_session_store=route_session_store,
         delivery_store=delivery_store,
+        session_cleanup=session_cleanup,
     )
     character_profile_settings_service = CharacterProfileSettingsService(storage_root)
     if character_profile_seed is not None:

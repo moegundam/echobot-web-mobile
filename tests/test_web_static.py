@@ -160,6 +160,7 @@ class WebStaticAssetTests(unittest.TestCase):
         self.assertNotIn('id="role-save-button"', html)
         self.assertNotIn('id="role-cancel-button"', html)
         self.assertIn('id="model-profile-select"', html)
+        self.assertIn('id="session-privacy-mode-checkbox"', html)
         self.assertIn('id="model-profile-link"', html)
         self.assertIn('id="session-settings-save-button"', html)
         self.assertIn('id="session-runtime-change-status"', html)
@@ -176,6 +177,7 @@ class WebStaticAssetTests(unittest.TestCase):
             'context.live2d_model && typeof context.live2d_model === "object"',
             app_js,
         )
+        self.assertIn('privacy_mode: Boolean(DOM.sessionPrivacyModeCheckbox?.checked)', app_js)
         self.assertIn('data-i18n-key="console.applyToStage"', html)
         self.assertIn('data-i18n-key="console.applyBackgroundToStage"', html)
         self.assertIn('data-i18n-key="console.backgroundApplyHelp"', html)
@@ -418,6 +420,7 @@ class WebStaticAssetTests(unittest.TestCase):
             "console.groupVoice",
             "console.groupLive2dStage",
             "console.groupRuntimeJobs",
+            "console.privacyMode",
             "console.runtimeScopeHelp",
             "console.shellSafetyFullAccess",
             "console.shellSafetyWorkspaceWrite",

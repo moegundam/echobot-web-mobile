@@ -136,6 +136,7 @@ export const zhHant = {
         "console.routeAuto": "自動決策",
         "console.routeChatOnly": "純聊天",
         "console.routeForceAgent": "強制 Agent",
+        "console.privacyMode": "隱私模式（僅地端）",
         "console.runtimeConfig": "Runtime 設定",
         "console.runtimeScopeHelp": "這些 Runtime 覆寫是整個 EchoBot runtime 的全域設定，不只影響目前選取的場次。",
         "console.runtime.taskNotice": "背景任務通知",

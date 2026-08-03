@@ -178,6 +178,31 @@ class SessionApplicationService:
             session_name,
             next_name,
         )
+        override_service = self._runtime.session_runtime_override_service
+        try:
+            await asyncio.to_thread(
+                override_service.rename_override,
+                session_name,
+                session.name,
+            )
+        except BaseException as original_error:
+            rollback_errors: list[Exception] = []
+            try:
+                await self._runtime.session_service.rename_session(
+                    session.name,
+                    session_name,
+                )
+            except Exception as error:
+                rollback_errors.append(error)
+            try:
+                await asyncio.to_thread(override_service.flush_policies)
+            except Exception as error:
+                rollback_errors.append(error)
+            if rollback_errors:
+                raise RuntimeError(
+                    "Session rename failed and rollback was incomplete",
+                ) from original_error
+            raise
         await notify_session_runtime_context_changed(
             self._runtime,
             session_name,

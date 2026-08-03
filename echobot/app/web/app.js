@@ -9,7 +9,7 @@ import {
     uploadChatFile,
     uploadChatImage,
 } from "./modules/api.js";
-import { wireAppEvents } from "./bootstrap/wire-events.js?v=session-runtime-p1-4";
+import { wireAppEvents } from "./bootstrap/wire-events.js?v=session-runtime-p1-4-privacy-p4-1";
 import { createUiStatusController } from "./bootstrap/ui-status.js?v=site-public-6";
 import { DOM } from "./core/dom.js";
 import { appState, audioState, roleState, sessionState } from "./core/store.js";
@@ -431,6 +431,9 @@ async function applyConsoleRuntimeForCurrentSession(options = {}) {
 }
 
 async function applyConsoleRuntimeContext(context) {
+    if (DOM.sessionPrivacyModeCheckbox) {
+        DOM.sessionPrivacyModeCheckbox.checked = Boolean(context?.privacy_mode);
+    }
     const character = context && context.character && typeof context.character === "object"
         ? context.character
         : {};
@@ -495,7 +498,9 @@ function currentConsoleModelProfileId() {
 }
 
 function buildConsoleRuntimeOverride() {
-    const override = {};
+    const override = {
+        privacy_mode: Boolean(DOM.sessionPrivacyModeCheckbox?.checked),
+    };
     const ttsProvider = String(DOM.ttsProviderSelect?.value || audioState.selectedTtsProvider || "").trim();
     const ttsVoice = String(DOM.voiceSelect?.value || audioState.selectedVoice || "").trim();
     if (ttsProvider || ttsVoice) {

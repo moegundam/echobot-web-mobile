@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 
 from ..channels.types import ChannelAddress, DeliveryTarget
 from ..runtime.session_service import SessionLifecycleService
@@ -21,10 +22,12 @@ class GatewaySessionService:
         *,
         route_session_store: RouteSessionStore,
         delivery_store: DeliveryStore | None = None,
+        session_cleanup: Callable[[str], None] | None = None,
     ) -> None:
         self._session_service = session_service
         self._route_session_store = route_session_store
         self._delivery_store = delivery_store
+        self._session_cleanup = session_cleanup
 
     async def list_sessions(self):
         return await self._session_service.list_sessions()
@@ -96,6 +99,7 @@ class GatewaySessionService:
         await asyncio.to_thread(self._route_session_store.remove_session, normalized_name)
         if self._delivery_store is not None:
             await asyncio.to_thread(self._delivery_store.forget, normalized_name)
+        await self._run_session_cleanup(normalized_name)
         return True
 
     async def current_route_session(self, route_key: str) -> RouteSessionSummary:
@@ -198,7 +202,13 @@ class GatewaySessionService:
                 self._delivery_store.forget,
                 result.deleted.session_name,
             )
+        await self._run_session_cleanup(result.deleted.session_name)
         return result
+
+    async def _run_session_cleanup(self, session_name: str) -> None:
+        if self._session_cleanup is None:
+            return
+        await asyncio.to_thread(self._session_cleanup, session_name)
 
     async def remember_delivery_target(
         self,

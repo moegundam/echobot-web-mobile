@@ -4,6 +4,8 @@ import asyncio
 from typing import Any
 
 from ...orchestration import ConversationTurnRuntime
+from ...orchestration.turn_runtime import apply_session_policy
+from ...runtime.session_policy import SessionExecutionPolicy
 from .runtime_profile_applier import build_chat_model_provider
 from .runtime_profile_composer import (
     llm_runtime_profile,
@@ -22,6 +24,7 @@ async def resolve_session_turn_runtime(
         return ConversationTurnRuntime()
 
     live_override = await _session_override(runtime, session_name)
+    session_policy = SessionExecutionPolicy.from_override(live_override)
     runtime_bindings = await runtime_bindings_for_role(runtime, role_name)
     bound_profile_id = await model_profile_id_for_role(runtime, role_name)
     llm_profile_id = str(
@@ -43,18 +46,21 @@ async def resolve_session_turn_runtime(
     if context.dedicated_roleplay_provider:
         roleplay_provider = context.roleplay_provider
 
-    return ConversationTurnRuntime(
-        agent_provider=profile_provider,
-        decision_provider=decision_provider,
-        roleplay_provider=roleplay_provider,
-        temperature=_optional_float(
-            chat.get("temperature"),
-            default=context.default_temperature,
+    return apply_session_policy(
+        ConversationTurnRuntime(
+            agent_provider=profile_provider,
+            decision_provider=decision_provider,
+            roleplay_provider=roleplay_provider,
+            temperature=_optional_float(
+                chat.get("temperature"),
+                default=context.default_temperature,
+            ),
+            max_tokens=_optional_int(
+                chat.get("max_tokens"),
+                default=context.default_max_tokens,
+            ),
         ),
-        max_tokens=_optional_int(
-            chat.get("max_tokens"),
-            default=context.default_max_tokens,
-        ),
+        session_policy,
     )
 
 

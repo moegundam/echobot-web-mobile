@@ -149,6 +149,13 @@ class AppRuntime:
     async def _start_resources(self) -> None:
 
         self.context = self._context_builder(self.runtime_options)
+        self.session_runtime_override_service = SessionRuntimeOverrideService(
+            policy_path=(
+                _context_storage_root(self.context)
+                / "session_runtime"
+                / "policies.json"
+            ),
+        )
         self.bus = MessageBus()
         self.channel_runtime_manager = ChannelRuntimeManager(
             config_path=self.channel_config_path,
@@ -166,6 +173,7 @@ class AppRuntime:
             channel_config_path=self.channel_config_path,
             get_channel_status=self.channel_status,
             reload_channels=self.reload_channels,
+            session_cleanup=self.session_runtime_override_service.clear_override,
         )
         composition.install_on(self)
         self.gateway = GatewayRuntime(

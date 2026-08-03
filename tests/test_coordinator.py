@@ -680,6 +680,10 @@ class ConversationCoordinatorTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("请确认要修改哪个文件。", job.final_response)
             self.assertIn("让我先确认一下。", session.history[-1].content_text)
             self.assertIn("请确认要修改哪个文件。", session.history[-1].content_text)
+            self.assertEqual(
+                job.job_id,
+                session.metadata["pending_user_input"]["job_id"],
+            )
 
     async def test_reply_to_pending_user_input_forces_agent_continuation(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

@@ -8,6 +8,7 @@ from ...orchestration import (
     role_name_from_metadata,
     route_mode_from_metadata,
 )
+from ...runtime.session_policy import SessionExecutionPolicy
 from ..schemas import SessionCharacterRuntimeModel, SessionRuntimeContextResponse
 from ..session_metadata import channel_integration_id_from_metadata
 from .channel_owner_scope import channel_owner_scope
@@ -71,6 +72,7 @@ async def _build_uncached_session_runtime_context(
     profile_payload = await runtime_profile_payload(runtime)
     profiles = profile_lookup(profile_payload)
     live_override = await session_runtime_override(runtime, session.name)
+    session_policy = SessionExecutionPolicy.from_override(live_override)
     role_name = str(
         live_override.get("role_name")
         or role_name_from_metadata(session.metadata),
@@ -147,6 +149,7 @@ async def _build_uncached_session_runtime_context(
         session_name=session.name,
         role_name=role_name,
         route_mode=route_mode,
+        privacy_mode=session_policy.privacy_mode,
         character=character,
         llm_model=llm_model_from_profile(llm_profile) if llm_profile else None,
         voice_profile=voice_model,

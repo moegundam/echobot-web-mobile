@@ -136,6 +136,7 @@ export const en = {
         "console.routeAuto": "Auto decision",
         "console.routeChatOnly": "Chat only",
         "console.routeForceAgent": "Force Agent",
+        "console.privacyMode": "Privacy mode (local-only)",
         "console.runtimeConfig": "Runtime Config",
         "console.runtimeScopeHelp": "These runtime overrides are global for this EchoBot runtime, not only the selected session.",
         "console.runtime.taskNotice": "task-start notice",

@@ -61,6 +61,7 @@ class ConversationJob:
     actor_role: str = "user"
     attempt: int = 1
     retry_of_job_id: str | None = None
+    policy_snapshot: dict[str, object] | None = None
     image_urls: list[dict[str, str]] = field(default_factory=list)
     file_attachments: list[dict[str, object]] = field(default_factory=list)
     final_response: str = ""
@@ -97,6 +98,7 @@ class ConversationJobStore:
         trace_run_id: str | None = None,
         attempt: int = 1,
         retry_of_job_id: str | None = None,
+        policy_snapshot: dict[str, object] | None = None,
     ) -> ConversationJob:
         async with self._lock:
             now_text = _now_text()
@@ -121,6 +123,7 @@ class ConversationJobStore:
                 actor_role=_normalize_actor_role(actor_role),
                 attempt=max(int(attempt), 1),
                 retry_of_job_id=retry_of_job_id,
+                policy_snapshot=_copy_optional_object_mapping(policy_snapshot),
                 image_urls=_copy_string_mapping_list(image_urls or []),
                 file_attachments=_copy_object_mapping_list(file_attachments or []),
             )
@@ -445,6 +448,7 @@ def _copy_job(job: ConversationJob) -> ConversationJob:
         actor_role=job.actor_role,
         attempt=job.attempt,
         retry_of_job_id=job.retry_of_job_id,
+        policy_snapshot=_copy_optional_object_mapping(job.policy_snapshot),
         image_urls=_copy_string_mapping_list(job.image_urls),
         file_attachments=_copy_object_mapping_list(job.file_attachments),
         final_response=job.final_response,
@@ -487,6 +491,7 @@ def _job_to_dict(job: ConversationJob) -> dict[str, object]:
         "actor_role": job.actor_role,
         "attempt": job.attempt,
         "retry_of_job_id": job.retry_of_job_id,
+        "policy_snapshot": _copy_optional_object_mapping(job.policy_snapshot),
         "image_urls": _copy_string_mapping_list(job.image_urls),
         "file_attachments": _copy_object_mapping_list(job.file_attachments),
         "final_response": job.final_response,
@@ -527,6 +532,7 @@ def _job_from_dict(data: dict[str, Any]) -> ConversationJob:
         actor_role=_normalize_actor_role(data.get("actor_role")),
         attempt=max(_optional_int(data.get("attempt")) or 1, 1),
         retry_of_job_id=_optional_text(data.get("retry_of_job_id")),
+        policy_snapshot=_copy_optional_object_mapping(data.get("policy_snapshot")),
         image_urls=_copy_string_mapping_list(data.get("image_urls") or []),
         file_attachments=_copy_object_mapping_list(data.get("file_attachments") or []),
         final_response=str(data.get("final_response", "")),
@@ -599,6 +605,12 @@ def _copy_object_mapping_list(values: object) -> list[dict[str, object]]:
 def _copy_object_mapping(value: object) -> dict[str, object]:
     if not isinstance(value, dict):
         return {}
+    return deepcopy(value)
+
+
+def _copy_optional_object_mapping(value: object) -> dict[str, object] | None:
+    if not isinstance(value, dict):
+        return None
     return deepcopy(value)
 
 

@@ -23,6 +23,7 @@ from echobot.tools import (
     ToolDescriptor,
     ToolExecutionContext,
     ToolExecutionOutput,
+    ToolPermission,
     ToolPolicy,
     ToolRegistry,
     ToolRisk,
@@ -103,6 +104,20 @@ class FailingRecordingTool(RecordingTool):
         self.invocations.append(dict(arguments))
         self.execution_order.append(self.name)
         raise RuntimeError("simulated sibling failure")
+
+
+class NetworkRecordingTool(RecordingTool):
+    def __init__(self, name: str, *, execution_order: list[str]) -> None:
+        super().__init__(
+            name,
+            risk=ToolRisk.EXTERNAL,
+            execution_order=execution_order,
+        )
+        self.tool_descriptor = ToolDescriptor(
+            name=name,
+            risk=ToolRisk.EXTERNAL,
+            permissions=frozenset({ToolPermission.NETWORK_PUBLIC}),
+        )
 
 
 @dataclass(slots=True)
@@ -223,6 +238,36 @@ async def resume(harness: ResumeHarness, **overrides):
 
 
 class ApprovalResumeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_privacy_mode_blocks_an_approved_network_tool_on_resume(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            execution_order: list[str] = []
+            network_tool = NetworkRecordingTool(
+                "approved_network",
+                execution_order=execution_order,
+            )
+            harness = await build_harness(
+                Path(temp_dir),
+                tool_calls=[
+                    ToolCall(
+                        id="call-network",
+                        name=network_tool.name,
+                        arguments='{"value":"external"}',
+                    )
+                ],
+                tools=[network_tool],
+            )
+            try:
+                with self.assertRaisesRegex(
+                    ApprovalValidationError,
+                    "unconfirmed",
+                ):
+                    await resume(harness, privacy_mode=True)
+
+                self.assertEqual([], network_tool.invocations)
+                self.assertEqual([], execution_order)
+            finally:
+                await harness.close()
+
     async def test_approved_original_call_executes_once_then_continues_without_user_turn(
         self,
     ) -> None:

@@ -573,6 +573,34 @@ def _gateway_scope(workspace: Path):
 
 
 class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_route_session_delete_runs_session_policy_cleanup(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            context, _session_store = build_test_runtime(workspace)
+            cleaned: list[str] = []
+            service = GatewaySessionService(
+                SessionLifecycleService(
+                    context.session_store,
+                    context.agent_session_store,
+                    coordinator=context.coordinator,
+                ),
+                route_session_store=RouteSessionStore(
+                    workspace / "route_sessions.json",
+                ),
+                delivery_store=DeliveryStore(workspace / "delivery.json"),
+                session_cleanup=cleaned.append,
+            )
+            route_key = "telegram__12345__policy"
+            current = await service.current_route_session(route_key)
+            await service.load_or_create_session(current.session_name)
+            try:
+                deleted = await service.delete_current_route_session(route_key)
+            finally:
+                await context.coordinator.close()
+
+            self.assertEqual(current.session_name, deleted.deleted.session_name)
+            self.assertEqual([current.session_name], cleaned)
+
     async def test_bound_session_lookup_rejects_legacy_duplicate_bindings(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             workspace = Path(temp_dir)

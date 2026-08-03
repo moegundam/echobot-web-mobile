@@ -85,6 +85,7 @@ class OpenAICompatibleSettings:
     timeout: float = _DEFAULT_TIMEOUT_SECONDS
     extra_headers: dict[str, str] = field(default_factory=dict)
     extra_body: dict[str, Any] = field(default_factory=dict)
+    require_private_network: bool = False
 
     @classmethod
     def from_env(
@@ -149,6 +150,24 @@ class OpenAICompatibleProvider(LLMProvider):
     ) -> None:
         self.settings = settings
         self._attachment_store = attachment_store
+
+    def for_private_network_only(self) -> "OpenAICompatibleProvider":
+        return OpenAICompatibleProvider(
+            OpenAICompatibleSettings(
+                api_key=self.settings.api_key,
+                model=self.settings.model,
+                base_url=self.settings.base_url,
+                timeout=self.settings.timeout,
+                extra_headers=dict(self.settings.extra_headers),
+                extra_body=dict(self.settings.extra_body),
+                require_private_network=True,
+            ),
+            attachment_store=self._attachment_store,
+        )
+
+    @property
+    def private_network_enforced(self) -> bool:
+        return self.settings.require_private_network
 
     async def generate(
         self,
@@ -357,6 +376,7 @@ class OpenAICompatibleProvider(LLMProvider):
                 http_request,
                 timeout_seconds=self.settings.timeout,
                 allow_private=True,
+                require_private=self.settings.require_private_network,
             ) as response:
                 return json.loads(response.read().decode("utf-8"))
         except error.HTTPError as exc:
@@ -380,6 +400,7 @@ class OpenAICompatibleProvider(LLMProvider):
                 http_request,
                 timeout_seconds=self.settings.timeout,
                 allow_private=True,
+                require_private=self.settings.require_private_network,
             ) as response:
                 completed = False
                 for raw_line in response:

@@ -79,7 +79,9 @@ class UserScopedRuntime:
         self.model_profile_revision = 0
         self.stage_event_broker: StageEventBrokerProtocol = parent.stage_event_broker
         self.session_binding_lock = asyncio.Lock()
-        self.session_runtime_override_service = SessionRuntimeOverrideService()
+        self.session_runtime_override_service = SessionRuntimeOverrideService(
+            policy_path=storage_root / "session_runtime" / "policies.json",
+        )
         self.tts_service: TTSService | None = None
         self.asr_service: ASRService | None = None
         self._started = False
@@ -125,6 +127,7 @@ class UserScopedRuntime:
             asr_service=self.asr_service,
             model_profile_seed=self.parent.model_profile_service,
             character_profile_seed=self.parent.character_profile_settings_service,
+            session_cleanup=self.session_runtime_override_service.clear_override,
         )
         composition.install_on(self)
         self.context.coordinator.set_turn_runtime_resolver(

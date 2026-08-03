@@ -136,6 +136,7 @@ export const zhHans = {
         "console.routeAuto": "自动决策",
         "console.routeChatOnly": "纯聊天",
         "console.routeForceAgent": "强制 Agent",
+        "console.privacyMode": "隐私模式（仅本地）",
         "console.runtimeConfig": "Runtime 配置",
         "console.runtimeScopeHelp": "这些 Runtime 覆写是整个 EchoBot runtime 的全局设置，不只影响当前选取的场次。",
         "console.runtime.taskNotice": "后台任务通知",
