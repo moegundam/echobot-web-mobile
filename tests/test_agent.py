@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import os
 import platform
 import tempfile
@@ -1407,6 +1408,27 @@ class OpenAICompatibleProviderTests(unittest.TestCase):
         )
 
         self.assertEqual("", chunk)
+
+    def test_parse_stream_chunk_sanitizes_provider_error_details(self) -> None:
+        canary = "sk-" + "proj-provider-canary-1234567890"
+        payload = json.dumps(
+            {"error": {"message": f"Authorization: Bearer {canary}"}}
+        )
+
+        with self.assertRaises(RuntimeError) as raised:
+            self.provider._parse_stream_chunk(payload)
+
+        self.assertNotIn(canary, str(raised.exception))
+        self.assertIn("[REDACTED]", str(raised.exception))
+
+    def test_parse_stream_chunk_sanitizes_invalid_json_excerpt(self) -> None:
+        canary = "github_" + "pat_abcdefghijklmnopqrstuvwxyz_1234567890"
+
+        with self.assertRaises(RuntimeError) as raised:
+            self.provider._parse_stream_chunk(f"not-json {canary}")
+
+        self.assertNotIn(canary, str(raised.exception))
+        self.assertIn("[REDACTED]", str(raised.exception))
 
     def test_stream_generate_filters_thinking_tags_split_across_chunks(self) -> None:
         def stream_chunks(_payload):

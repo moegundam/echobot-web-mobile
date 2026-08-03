@@ -23,6 +23,7 @@ from ..models import (
     message_content_to_text,
     normalize_message_content,
 )
+from ..security import sanitize_for_persistence
 from ..network.http import open_http_url
 from .base import LLMProvider
 
@@ -497,13 +498,16 @@ class OpenAICompatibleProvider(LLMProvider):
             data = json.loads(payload_text)
         except json.JSONDecodeError as exc:
             raise RuntimeError(
-                f"LLM provider stream returned invalid JSON: {payload_text}"
+                "LLM provider stream returned invalid JSON: "
+                f"{_sanitize_provider_detail(payload_text)}"
             ) from exc
 
         error_payload = data.get("error")
         if isinstance(error_payload, dict):
             detail = error_payload.get("message") or payload_text
-            raise RuntimeError(f"LLM provider stream error: {detail}")
+            raise RuntimeError(
+                f"LLM provider stream error: {_sanitize_provider_detail(detail)}"
+            )
 
         choices = data.get("choices")
         if not choices:
@@ -523,6 +527,15 @@ class OpenAICompatibleProvider(LLMProvider):
         if isinstance(content, str):
             return content
         return ""
+
+
+def _sanitize_provider_detail(value: object) -> str:
+    sanitized = sanitize_for_persistence(
+        str(value or ""),
+        max_string_bytes=2048,
+        preserve_secret_references=False,
+    )
+    return sanitized if isinstance(sanitized, str) else "[REDACTED]"
 
 
 def _merge_system_messages(messages: list[LLMMessage]) -> list[LLMMessage]:

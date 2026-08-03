@@ -4,8 +4,10 @@ import asyncio
 import uuid
 from pathlib import Path
 
+from ..security import sanitize_for_persistence
 from .durable_run_codec import DurableRunCodec
 from .durable_run_models import (
+    MAX_RUN_FIELD_BYTES,
     DurableAgentRun,
     JsonValue,
     RunStepDefinition,
@@ -23,6 +25,25 @@ from .durable_run_step_operations import DurableRunStepOperations
 MAX_DURABLE_RUNS = 1_000
 MAX_LIST_LIMIT = 500
 DEFAULT_LEASE_SECONDS = 30
+
+
+def _sanitize_error(error: object) -> str:
+    sanitized = sanitize_for_persistence(
+        str(error or ""),
+        max_string_bytes=MAX_RUN_FIELD_BYTES,
+        preserve_secret_references=False,
+    )
+    return sanitized if isinstance(sanitized, str) else "[REDACTED]"
+
+
+def _sanitize_durable_value(value: JsonValue) -> JsonValue:
+    return sanitize_for_persistence(
+        value,
+        max_depth=10,
+        max_items=256,
+        max_string_bytes=MAX_RUN_FIELD_BYTES,
+        preserve_secret_references=False,
+    )
 
 
 class DurableRunStore:
@@ -179,7 +200,10 @@ class DurableRunStore:
         step_id: str,
         checkpoint: dict[str, JsonValue],
     ) -> DurableAgentRun:
-        normalized = bounded_mapping(checkpoint, field_name="checkpoint")
+        sanitized_checkpoint = _sanitize_durable_value(checkpoint)
+        if not isinstance(sanitized_checkpoint, dict):
+            raise ValueError("checkpoint must be an object")
+        normalized = bounded_mapping(sanitized_checkpoint, field_name="checkpoint")
         return await asyncio.to_thread(
             self._database.write,
             lambda connection: self._step_operations.checkpoint(
@@ -203,7 +227,8 @@ class DurableRunStore:
         replayed: bool = False,
         reconciled: bool = False,
     ) -> DurableAgentRun:
-        normalized_result = bounded_value(result, field_name="step result")
+        sanitized_result = _sanitize_durable_value(result)
+        normalized_result = bounded_value(sanitized_result, field_name="step result")
         return await asyncio.to_thread(
             self._database.write,
             lambda connection: self._step_operations.mark_completed(
@@ -235,7 +260,7 @@ class DurableRunStore:
             step_status="failed",
             run_status="failed",
             effect_state="none",
-            error=error,
+            error=_sanitize_error(error),
         )
 
     async def mark_step_unconfirmed(
@@ -255,7 +280,7 @@ class DurableRunStore:
             step_status="unconfirmed",
             run_status="unconfirmed",
             effect_state="unconfirmed",
-            error=error,
+            error=_sanitize_error(error),
         )
 
     async def mark_waiting_for_approval(
@@ -325,7 +350,10 @@ class DurableRunStore:
         if normalized_resolution not in {"completed", "retry"}:
             raise ValueError("resolution must be 'completed' or 'retry'")
         normalized_result = (
-            bounded_value(result, field_name="reconciled result")
+            bounded_value(
+                _sanitize_durable_value(result),
+                field_name="reconciled result",
+            )
             if normalized_resolution == "completed"
             else None
         )

@@ -9,9 +9,31 @@ from unittest.mock import patch
 from echobot.mcp import MCPMaintenancePolicy
 from echobot.mcp import MCPProfileRepository
 from echobot.runtime.bootstrap import RuntimeOptions, build_runtime_context
+from echobot.secrets import CompositeSecretStore
 
 
 class MCPRuntimeWiringTests(unittest.IsolatedAsyncioTestCase):
+    async def test_runtime_uses_composite_secret_resolver(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.dict(os.environ, {}, clear=True):
+                context = build_runtime_context(
+                    RuntimeOptions(
+                        workspace=Path(temp_dir),
+                        allow_unconfigured_llm=True,
+                        no_memory=True,
+                        no_skills=True,
+                        no_heartbeat=True,
+                    ),
+                    load_session_state=False,
+                )
+            try:
+                manager = context.mcp_manager
+                self.assertIsNotNone(manager)
+                secret_store = getattr(manager, "_secret_store")
+                self.assertIsInstance(secret_store, CompositeSecretStore)
+            finally:
+                await context.close_runtime_stores()
+
     async def test_runtime_registry_includes_only_enabled_allowlisted_mcp_tools(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             workspace = Path(temp_dir)

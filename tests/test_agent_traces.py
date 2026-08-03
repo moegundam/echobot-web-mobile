@@ -167,6 +167,60 @@ def read_jsonl(path: Path) -> list[dict[str, object]]:
 
 
 class AgentTraceStoreTests(unittest.IsolatedAsyncioTestCase):
+    def test_trace_store_sanitizes_sensitive_data_on_write_and_read(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            store = AgentTraceStore(Path(temp_dir) / "traces")
+            canary = "sk-" + "proj-secret-canary-1234567890"
+
+            path = store.append_event(
+                "demo",
+                "run-1",
+                "tool_result",
+                {
+                    "message": "ordinary output",
+                    "credentials": {
+                        "apiKey": canary,
+                        "api_key_configured": True,
+                    },
+                    "api_key_configured": True,
+                    "provider_error": f"Authorization: Bearer {canary}",
+                },
+            )
+
+            raw = path.read_text(encoding="utf-8")
+            events = store.read_events("demo", "run-1")
+            serialized = json.dumps(events, ensure_ascii=False)
+            self.assertNotIn(canary, raw)
+            self.assertNotIn(canary, serialized)
+            self.assertIn("[REDACTED]", serialized)
+            self.assertEqual("ordinary output", events[0]["message"])
+            self.assertEqual("[REDACTED]", events[0]["credentials"])
+            self.assertTrue(events[0]["api_key_configured"])
+
+    def test_trace_store_defensively_sanitizes_legacy_unsanitized_records(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            store = AgentTraceStore(Path(temp_dir) / "traces")
+            path = store.trace_path("demo", "legacy-run")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(
+                json.dumps(
+                    {
+                        "event": "turn_failed",
+                        "error": (
+                            "token=github_"
+                            + "pat_abcdefghijklmnopqrstuvwxyz_1234567890"
+                        ),
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            events = store.read_events("demo", "legacy-run")
+
+            self.assertNotIn("abcdefghijklmnopqrstuvwxyz", json.dumps(events))
+            self.assertIn("[REDACTED]", events[0]["error"])
+
     async def test_successful_run_writes_trace_events_per_step(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             workspace = Path(temp_dir)

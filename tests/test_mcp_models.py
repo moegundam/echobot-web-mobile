@@ -54,6 +54,34 @@ def profile_payload(**updates):
 
 
 class MCPModelTests(unittest.TestCase):
+    def test_secret_ref_accepts_legacy_env_and_explicit_composite_sources(self):
+        for secret_ref in (
+            "ECHOBOT_MCP_REFERENCE_TOKEN",
+            "env:ECHOBOT_MCP_REFERENCE_TOKEN",
+            "keyring:mcp/reference-token",
+        ):
+            with self.subTest(secret_ref=secret_ref):
+                profile = MCPServerProfile.from_dict(
+                    profile_payload(secret_ref=secret_ref)
+                )
+                self.assertEqual(profile.secret_ref, secret_ref)
+
+    def test_secret_ref_rejects_unknown_or_malformed_sources(self):
+        for secret_ref in (
+            "file:/tmp/token",
+            "vault:mcp/token",
+            "keyring:/missing",
+            "env:NOT VALID",
+        ):
+            with self.subTest(secret_ref=secret_ref):
+                with self.assertRaisesRegex(
+                    MCPProfileValidationError,
+                    "secret_ref",
+                ):
+                    MCPServerProfile.from_dict(
+                        profile_payload(secret_ref=secret_ref)
+                    )
+
     def test_enabled_must_be_a_real_boolean(self):
         for value in ("false", 0, 1, [], {}):
             with self.subTest(value=value):

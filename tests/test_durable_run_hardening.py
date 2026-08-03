@@ -14,6 +14,95 @@ from echobot.orchestration.durable_runs import (
 
 
 class DurableRunHardeningTests(unittest.IsolatedAsyncioTestCase):
+    async def test_persisted_checkpoint_result_and_error_are_sanitized(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "runs.sqlite3"
+            store = DurableRunStore(path)
+            canary = "sk-" + "proj-secret-canary-1234567890"
+            completed_run = await store.create(
+                owner_user_id="owner",
+                session_name="demo",
+                steps=[RunStepDefinition(step_id="one", kind="model")],
+            )
+            completed_lease = "lease-completed"
+            await store.claim_execution(
+                completed_run.run_id,
+                owner_user_id="owner",
+                lease_token=completed_lease,
+            )
+            await store.mark_step_running(
+                completed_run.run_id,
+                "one",
+                owner_user_id="owner",
+                lease_token=completed_lease,
+            )
+            checkpointed = await store.checkpoint(
+                completed_run.run_id,
+                owner_user_id="owner",
+                lease_token=completed_lease,
+                step_id="one",
+                checkpoint={"authorization": f"Bearer {canary}", "offset": 2},
+            )
+            completed = await store.mark_step_completed(
+                completed_run.run_id,
+                "one",
+                owner_user_id="owner",
+                lease_token=completed_lease,
+                result={"api_key": canary, "answer": "ordinary result"},
+            )
+
+            self.assertEqual(2, checkpointed.checkpoint["offset"])
+            self.assertEqual("[REDACTED]", checkpointed.checkpoint["authorization"])
+            self.assertEqual("ordinary result", completed.steps[0].result["answer"])
+            self.assertEqual("[REDACTED]", completed.steps[0].result["api_key"])
+
+            failed_run = await store.create(
+                owner_user_id="owner",
+                session_name="failed-demo",
+                steps=[RunStepDefinition(step_id="one", kind="model")],
+            )
+            failed_lease = "lease-failed"
+            await store.claim_execution(
+                failed_run.run_id,
+                owner_user_id="owner",
+                lease_token=failed_lease,
+            )
+            await store.mark_step_running(
+                failed_run.run_id,
+                "one",
+                owner_user_id="owner",
+                lease_token=failed_lease,
+            )
+            failed = await store.mark_step_failed(
+                failed_run.run_id,
+                "one",
+                owner_user_id="owner",
+                lease_token=failed_lease,
+                error=f"Authorization: Bearer {canary}",
+            )
+
+            self.assertNotIn(canary, failed.error)
+            self.assertIn("[REDACTED]", failed.error)
+            connection = sqlite3.connect(path)
+            try:
+                persisted = " ".join(
+                    str(value or "")
+                    for row in connection.execute(
+                        "SELECT result_json, error FROM durable_run_steps"
+                    )
+                    for value in row
+                )
+                persisted += " " + " ".join(
+                    str(value or "")
+                    for row in connection.execute(
+                        "SELECT checkpoint_json, error FROM durable_runs"
+                    )
+                    for value in row
+                )
+            finally:
+                connection.close()
+            self.assertNotIn(canary, persisted)
+
     def _require_step_side_effect_api(self) -> None:
         annotations = getattr(RunStepDefinition, "__annotations__", {})
         if "side_effect" not in annotations:
@@ -192,11 +281,16 @@ class DurableRunHardeningTests(unittest.IsolatedAsyncioTestCase):
             engine = DurableRunEngine(store, execute_step=execute)
             self._require_reconcile_api(engine)
 
-            await engine.reconcile_step_result(
+            canary = "sk-" + "proj-reconcile-canary-1234567890"
+            reconciled = await engine.reconcile_step_result(
                 run.run_id,
                 owner_user_id="owner",
                 step_id="send",
-                result={"sent": True, "provider_message_id": "msg-1"},
+                result={
+                    "sent": True,
+                    "provider_message_id": "msg-1",
+                    "api_key": canary,
+                },
             )
             completed = await engine.resume(run.run_id, owner_user_id="owner")
 
@@ -206,6 +300,17 @@ class DurableRunHardeningTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual("completed", completed.steps[1].status)
             self.assertFalse(completed.steps[0].replayed)
             self.assertTrue(completed.steps[0].reconciled)
+            self.assertEqual("[REDACTED]", reconciled.steps[0].result["api_key"])
+            connection = sqlite3.connect(path)
+            try:
+                persisted_result = connection.execute(
+                    "SELECT result_json FROM durable_run_steps "
+                    "WHERE run_id = ? AND step_id = 'send'",
+                    (run.run_id,),
+                ).fetchone()[0]
+            finally:
+                connection.close()
+            self.assertNotIn(canary, persisted_result)
 
     async def test_oversized_step_payload_is_rejected(self) -> None:
         store = DurableRunStore()

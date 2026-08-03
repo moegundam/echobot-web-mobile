@@ -229,6 +229,7 @@ This edition adds planning, site structure, and reference documents:
 - [`docs/architecture/stage-event-broker.md`](./docs/architecture/stage-event-broker.md)
 - [`docs/database/session-store-backends.md`](./docs/database/session-store-backends.md)
 - [`docs/implementation/privacy-speech-mcp-gateway-pr4-2-2026-08-03.md`](./docs/implementation/privacy-speech-mcp-gateway-pr4-2-2026-08-03.md)
+- [`docs/implementation/secret-references-pr4-3-2026-08-03.md`](./docs/implementation/secret-references-pr4-3-2026-08-03.md)
 
 The runtime foundation now includes bounded user runtimes and caches, revisioned runtime context with `ETag`/`304`, JSONL/SQLite Session repositories, and explicit migration/export. The memory Stage broker is single-worker only; multi-worker deployments must select Redis explicitly and never silently fall back to memory.
 
@@ -295,6 +296,8 @@ ECHOBOT_VAD_SILERO_AUTO_DOWNLOAD=false
 When local assets are required, preferably preload them during a maintenance window using the SHA-256 values in `.env.example`. If download is explicitly enabled, allow time and disk space. These flags do not disable an external OpenAI-compatible speech provider.
 
 Configure local models, remote private model services, and API keys in your own `.env` file or secret manager. Do not put real hosts, tailnet IPs, model inventories, or keys into a public repository.
+
+MCP `secret_ref` accepts legacy `ENV_NAME`, `env:ENV_NAME`, and `keyring:account`; `file:` references are rejected. Containers should use environment variables or mounted `_FILE` secrets instead of the host keychain. See [`docs/implementation/secret-references-pr4-3-2026-08-03.md`](./docs/implementation/secret-references-pr4-3-2026-08-03.md).
 
 ### Model And CUDA Deployment Strategy
 

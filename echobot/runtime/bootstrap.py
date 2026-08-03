@@ -45,7 +45,7 @@ from ..runtime.sqlite_sessions import SQLiteSessionStore
 from ..runtime.system_prompt import build_default_system_prompt
 from ..scheduling.cron import CronService
 from ..scheduling.heartbeat import HeartbeatService
-from ..secrets import EnvironmentSecretStore
+from ..secrets import build_runtime_secret_store
 from ..skill_support import SkillRegistry
 from ..tools import (
     ApprovalRequestStore,
@@ -262,7 +262,9 @@ def build_runtime_context(
     durable_run_store = DurableRunStore(
         storage_root / "agent_runs" / "runs.sqlite3"
     )
-    mcp_secret_store = EnvironmentSecretStore()
+    mcp_secret_store = build_runtime_secret_store(
+        owner_user_id=owner_user_id,
+    )
     mcp_manager = MCPRuntimeManager(
         MCPProfileRepository(storage_root / "mcp" / "servers.json"),
         OfficialMCPClientFactory(

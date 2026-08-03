@@ -81,6 +81,8 @@ https://echobot.example.com/admin
 
 `docker.env.local` 只放本機或部署環境的 secret，不要 commit。
 
+MCP `secret_ref` 支援 legacy `ENV_NAME`、`env:ENV_NAME` 與 `keyring:account`；`file:` reference 會被拒絕。`_FILE` 仍由 environment store 處理。Container 應使用 environment 或 mounted `_FILE` secret，不要依賴 host keychain；`ECHOBOT_KEYRING_SERVICE` 只在使用 OS keyring 時變更 service name。
+
 ```text
 LLM_BASE_URL=https://api.openai.com/v1
 LLM_MODEL=your-model
@@ -262,6 +264,8 @@ https://echobot.example.com/admin
 ### Model Configuration
 
 `docker.env.local` is for local or deployment secrets. Do not commit it.
+
+MCP `secret_ref` accepts legacy `ENV_NAME`, `env:ENV_NAME`, and `keyring:account`; `file:` references are rejected. `_FILE` remains handled by the environment store. Containers should use environment variables or mounted `_FILE` secrets instead of the host keychain; `ECHOBOT_KEYRING_SERVICE` changes the service name only when an OS keyring is used.
 
 ```text
 LLM_BASE_URL=https://api.openai.com/v1

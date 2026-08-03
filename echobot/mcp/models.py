@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from ..secrets import SecretConfigurationError, normalize_secret_reference
 from ..tools import ToolPermission, ToolRisk
 
 
@@ -395,9 +396,12 @@ def normalize_mcp_cwd(value: object) -> str:
 
 def normalize_secret_ref(value: object) -> str:
     cleaned = str(value or "").strip()
-    if cleaned and not _ENV_NAME_PATTERN.fullmatch(cleaned):
-        raise MCPProfileValidationError("MCP secret_ref must be an environment name")
-    return cleaned
+    if not cleaned:
+        return ""
+    try:
+        return normalize_secret_reference(cleaned)
+    except SecretConfigurationError:
+        raise MCPProfileValidationError("MCP secret_ref is invalid") from None
 
 
 def normalize_secret_env_name(value: object, *, required: bool) -> str:

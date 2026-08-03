@@ -229,6 +229,7 @@ python -m echobot app --host 127.0.0.1 --port 8001
 - [`docs/architecture/stage-event-broker.md`](./docs/architecture/stage-event-broker.md)
 - [`docs/database/session-store-backends.md`](./docs/database/session-store-backends.md)
 - [`docs/implementation/privacy-speech-mcp-gateway-pr4-2-2026-08-03.md`](./docs/implementation/privacy-speech-mcp-gateway-pr4-2-2026-08-03.md)
+- [`docs/implementation/secret-references-pr4-3-2026-08-03.md`](./docs/implementation/secret-references-pr4-3-2026-08-03.md)
 
 Runtime foundation 目前提供 bounded user-runtime/cache、revisioned runtime context、`ETag`/`304`、JSONL/SQLite Session repository 與 migration/export。Stage 使用 memory broker 時只允許單 worker；多 worker 必須明確選 Redis，設定錯誤不會靜默退回 memory。
 
@@ -295,6 +296,8 @@ ECHOBOT_VAD_SILERO_AUTO_DOWNLOAD=false
 需要本機模型時，建議先依 `.env.example` 的 SHA-256 在維護時段預載；若明確開啟下載，也要預留時間與磁碟空間。這些設定不會停用外部 OpenAI-compatible 語音 provider。
 
 本地模型、遠端私有模型服務與 API key 請在自己的 `.env` 或 secret manager 中設定，不要把實際主機、tailnet IP、模型清單或 key 放進公開 repo。
+
+MCP `secret_ref` 支援 legacy `ENV_NAME`、`env:ENV_NAME` 與 `keyring:account`；`file:` reference 會被拒絕。Container 請使用 environment 或 mounted `_FILE`，不要依賴 host keychain。詳見 [`docs/implementation/secret-references-pr4-3-2026-08-03.md`](./docs/implementation/secret-references-pr4-3-2026-08-03.md)。
 
 ### 模型與 CUDA 部署策略
 
