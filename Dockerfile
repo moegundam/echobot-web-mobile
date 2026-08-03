@@ -13,7 +13,8 @@ RUN apk add --no-cache ca-certificates libgomp python-3.12 \
     && python3.12 -m venv /opt/venv \
     && find /opt/venv /usr/lib/python3.12 -maxdepth 4 \
       \( -name 'msgpack*' -o -name 'setuptools*' \) \
-      -exec rm -rf {} +
+      -exec rm -rf {} + \
+    && (apk del --no-network py3.12-msgpack py3.12-setuptools || true)
 ENV PATH="/opt/venv/bin:${PATH}"
 
 FROM python-base AS builder
