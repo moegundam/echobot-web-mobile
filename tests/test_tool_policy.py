@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -102,6 +103,31 @@ class ToolPolicyTests(unittest.TestCase):
         self.assertEqual(ToolPolicyOutcome.DENY, decision.outcome)
         self.assertIn("classified", decision.reason.lower())
 
+    def test_invalid_runtime_risk_value_fails_closed(self) -> None:
+        descriptor = ToolDescriptor(
+            name="record",
+            risk="bogus",  # type: ignore[arg-type]
+            source="external",
+        )
+
+        decision = ToolPolicy().evaluate(descriptor, _context(access_role="admin"))
+
+        self.assertEqual(ToolPolicyOutcome.DENY, decision.outcome)
+        self.assertIn("invalid", decision.reason.lower())
+
+    def test_permission_risk_floor_cannot_be_downgraded(self) -> None:
+        descriptor = ToolDescriptor(
+            name="record",
+            risk=ToolRisk.READ,
+            permissions=frozenset({ToolPermission.EXECUTE_COMMAND}),
+            source="external",
+        )
+
+        decision = ToolPolicy().evaluate(descriptor, _context(access_role="admin"))
+
+        self.assertEqual(ToolPolicyOutcome.DENY, decision.outcome)
+        self.assertIn("risk", decision.reason.lower())
+
     def test_write_and_external_tools_require_approval(self) -> None:
         policy = ToolPolicy()
 
@@ -146,6 +172,23 @@ class ToolPolicyTests(unittest.TestCase):
 
         self.assertEqual(ToolPolicyOutcome.DENY, disabled.outcome)
         self.assertEqual(ToolPolicyOutcome.REQUIRE_APPROVAL, enabled.outcome)
+
+        operator = ToolPolicy().evaluate(
+            descriptor,
+            _context(access_role="operator", allow_system_tools=True),
+        )
+        self.assertEqual(ToolPolicyOutcome.DENY, operator.outcome)
+
+    def test_scheduled_run_cannot_pause_for_user_input(self) -> None:
+        decision = ToolPolicy().evaluate(
+            _descriptor(
+                risk=ToolRisk.READ,
+                permissions=frozenset({ToolPermission.REQUEST_USER_INPUT}),
+            ),
+            _context(scheduled_context=True),
+        )
+
+        self.assertEqual(ToolPolicyOutcome.DENY, decision.outcome)
 
 
 class ToolPolicyRegistryTests(unittest.IsolatedAsyncioTestCase):
@@ -306,6 +349,74 @@ class ToolPolicyRegistryTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("must-not-be-persisted", raw_file)
             self.assertEqual(64, len(request.arguments_sha256 if request else ""))
             json.loads(raw_file)
+
+    async def test_approval_expires_and_stays_expired_after_reload(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            now = datetime(2026, 8, 3, 0, 0, tzinfo=UTC)
+
+            def clock() -> datetime:
+                return now
+
+            path = Path(temp_dir) / "approvals.json"
+            store = ApprovalRequestStore(
+                path,
+                ttl_seconds=60,
+                now_factory=clock,
+            )
+            context = _context()
+            request = await store.create(
+                context=context,
+                tool_call_id="call-1",
+                tool_name="record",
+                arguments_sha256="a" * 64,
+            )
+            await store.approve(
+                request.approval_id,
+                actor_user_id=context.user_id,
+                actor_role="operator",
+            )
+            now = now + timedelta(seconds=61)
+
+            with self.assertRaisesRegex(ValueError, "expired"):
+                await store.consume(
+                    request.approval_id,
+                    context=context,
+                    tool_call_id="call-1",
+                    tool_name="record",
+                    arguments_sha256="a" * 64,
+                )
+
+            reloaded = ApprovalRequestStore(path)
+            expired = await reloaded.get(request.approval_id)
+            self.assertEqual("expired", expired.status if expired else "")
+
+    async def test_system_approval_requires_admin_actor(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            store = ApprovalRequestStore(Path(temp_dir) / "approvals.json")
+            context = _context(access_role="admin", allow_system_tools=True)
+            tool = RecordingTool(
+                _descriptor(
+                    risk=ToolRisk.SYSTEM,
+                    permissions=frozenset({ToolPermission.EXECUTE_COMMAND}),
+                )
+            )
+            registry = ToolRegistry(
+                [tool],
+                policy=ToolPolicy(),
+                execution_context=context,
+                approval_store=store,
+            )
+            pending = await registry.execute(
+                ToolCall(id="call-1", name="record", arguments="{}")
+            )
+            assert pending.control is not None
+
+            with self.assertRaisesRegex(ValueError, "admin"):
+                await store.approve(
+                    str(pending.control.metadata["approval_id"]),
+                    actor_user_id=context.user_id,
+                    actor_role="operator",
+                )
 
 
 if __name__ == "__main__":

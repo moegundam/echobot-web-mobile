@@ -260,6 +260,7 @@ class ToolRegistry:
             tool_call_id=tool_call.id,
             tool_name=tool_call.name,
             arguments_sha256=arguments_sha256,
+            required_actor_role=self._policy.approval_actor_role(descriptor),
         )
         return ToolResult(
             call_id=tool_call.id,

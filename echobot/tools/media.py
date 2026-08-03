@@ -17,11 +17,7 @@ from .policy import ToolDescriptor, ToolPermission, ToolRisk
 
 class _WorkspaceAttachmentTool(WorkspaceTool):
     def _resolve_existing_file_path(self, file_path: str) -> Path:
-        candidate = Path(file_path).expanduser()
-        if candidate.is_absolute():
-            target = candidate.resolve()
-        else:
-            target = self._resolve_workspace_path(file_path)
+        target = self._resolve_workspace_path(file_path)
 
         if not target.exists():
             raise ValueError(f"File does not exist: {file_path}")
@@ -49,7 +45,7 @@ class ViewImageTool(_WorkspaceAttachmentTool):
                 "type": "string",
                 "description": (
                     "Local image path. Relative paths are resolved from the "
-                    "workspace. Absolute paths are also supported."
+                    "workspace; paths outside it are rejected."
                 ),
             }
         },
@@ -119,7 +115,7 @@ class SendImageToUserTool(_WorkspaceAttachmentTool):
                 "type": "string",
                 "description": (
                     "Local image path. Relative paths are resolved from the "
-                    "workspace. Absolute paths are also supported."
+                    "workspace; paths outside it are rejected."
                 ),
             }
         },
@@ -195,7 +191,7 @@ class SendFileToUserTool(_WorkspaceAttachmentTool):
                 "type": "string",
                 "description": (
                     "Local file path. Relative paths are resolved from the "
-                    "workspace. Absolute paths are also supported."
+                    "workspace; paths outside it are rejected."
                 ),
             }
         },

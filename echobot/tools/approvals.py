@@ -4,8 +4,9 @@ import asyncio
 import hashlib
 import json
 import uuid
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -30,13 +31,25 @@ class ApprovalRequest:
     created_at: str
     updated_at: str
     approved_by: str = ""
+    required_actor_role: str = "operator"
+    expires_at: str = ""
 
 
 class ApprovalRequestStore:
     """Durable store for one-shot approvals without raw tool arguments."""
 
-    def __init__(self, path: str | Path | None = None) -> None:
+    def __init__(
+        self,
+        path: str | Path | None = None,
+        *,
+        ttl_seconds: int = 900,
+        now_factory: Callable[[], datetime] | None = None,
+    ) -> None:
+        if int(ttl_seconds) <= 0:
+            raise ValueError("Approval TTL must be positive")
         self._path = Path(path) if path is not None else None
+        self._ttl_seconds = int(ttl_seconds)
+        self._now_factory = now_factory or (lambda: datetime.now(UTC))
         self._requests = self._load()
         self._lock = asyncio.Lock()
 
@@ -47,9 +60,14 @@ class ApprovalRequestStore:
         tool_call_id: str,
         tool_name: str,
         arguments_sha256: str,
+        required_actor_role: str = "operator",
     ) -> ApprovalRequest:
         async with self._lock:
-            now = _now_text()
+            now_value = self._now()
+            now = _datetime_text(now_value)
+            normalized_actor_role = str(required_actor_role or "").strip().lower()
+            if normalized_actor_role not in {"operator", "admin"}:
+                raise ValueError("required_actor_role must be operator or admin")
             request = ApprovalRequest(
                 approval_id=uuid.uuid4().hex,
                 user_id=context.user_id,
@@ -62,6 +80,10 @@ class ApprovalRequestStore:
                 status="pending",
                 created_at=now,
                 updated_at=now,
+                required_actor_role=normalized_actor_role,
+                expires_at=_datetime_text(
+                    now_value + timedelta(seconds=self._ttl_seconds)
+                ),
             )
             self._requests[request.approval_id] = request
             await self._persist_locked()
@@ -102,14 +124,18 @@ class ApprovalRequestStore:
         actor_user_id: str,
         actor_role: str,
     ) -> ApprovalRequest:
-        _require_approval_role(actor_role)
+        role = _require_approval_role(actor_role)
         async with self._lock:
             request = self._require_request(approval_id)
             self._require_actor_scope(request, actor_user_id)
+            if await self._expire_locked(request):
+                raise ApprovalValidationError("Approval has expired.")
+            if request.required_actor_role == "admin" and role != "admin":
+                raise ApprovalValidationError("Approval requires an admin actor.")
             self._require_status(request, "pending")
             request.status = "approved"
             request.approved_by = actor_user_id
-            request.updated_at = _now_text()
+            request.updated_at = self._now_text()
             await self._persist_locked()
             return replace(request)
 
@@ -124,10 +150,12 @@ class ApprovalRequestStore:
         async with self._lock:
             request = self._require_request(approval_id)
             self._require_actor_scope(request, actor_user_id)
+            if await self._expire_locked(request):
+                raise ApprovalValidationError("Approval has expired.")
             self._require_status(request, "pending")
             request.status = "rejected"
             request.approved_by = actor_user_id
-            request.updated_at = _now_text()
+            request.updated_at = self._now_text()
             await self._persist_locked()
             return replace(request)
 
@@ -142,6 +170,8 @@ class ApprovalRequestStore:
     ) -> ApprovalRequest:
         async with self._lock:
             request = self._require_request(approval_id)
+            if await self._expire_locked(request):
+                raise ApprovalValidationError("Approval has expired.")
             self._require_status(request, "approved")
             expected = (
                 request.user_id,
@@ -166,7 +196,7 @@ class ApprovalRequestStore:
                     "Approval scope, tool call, or arguments do not match."
                 )
             request.status = "consumed"
-            request.updated_at = _now_text()
+            request.updated_at = self._now_text()
             await self._persist_locked()
             return replace(request)
 
@@ -186,6 +216,22 @@ class ApprovalRequestStore:
             raise ApprovalValidationError(
                 "Approval belongs to a different user scope."
             )
+
+    async def _expire_locked(self, request: ApprovalRequest) -> bool:
+        if request.status in {"consumed", "rejected", "expired"}:
+            return request.status == "expired"
+        try:
+            expires_at = datetime.fromisoformat(request.expires_at)
+        except (TypeError, ValueError):
+            expires_at = datetime.min.replace(tzinfo=UTC)
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=UTC)
+        if self._now() < expires_at:
+            return False
+        request.status = "expired"
+        request.updated_at = self._now_text()
+        await self._persist_locked()
+        return True
 
     @staticmethod
     def _require_status(request: ApprovalRequest, expected: str) -> None:
@@ -217,6 +263,10 @@ class ApprovalRequestStore:
                 created_at=str(item.get("created_at", "")),
                 updated_at=str(item.get("updated_at", "")),
                 approved_by=str(item.get("approved_by", "")),
+                required_actor_role=str(
+                    item.get("required_actor_role", "operator")
+                ),
+                expires_at=str(item.get("expires_at", "")),
             )
             if request.approval_id:
                 requests[request.approval_id] = request
@@ -246,6 +296,15 @@ class ApprovalRequestStore:
         temporary.chmod(0o600)
         temporary.replace(self._path)
 
+    def _now(self) -> datetime:
+        value = self._now_factory()
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=UTC)
+        return value.astimezone(UTC)
+
+    def _now_text(self) -> str:
+        return _datetime_text(self._now())
+
 
 def tool_arguments_sha256(arguments: dict[str, Any]) -> str:
     canonical = json.dumps(
@@ -257,14 +316,15 @@ def tool_arguments_sha256(arguments: dict[str, Any]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def _require_approval_role(actor_role: str) -> None:
+def _require_approval_role(actor_role: str) -> str:
     role = str(actor_role or "").strip().lower()
     if role not in {"operator", "admin"}:
         raise ApprovalValidationError("Operator or admin approval is required.")
+    return role
 
 
-def _now_text() -> str:
-    return datetime.now(UTC).isoformat(timespec="seconds")
+def _datetime_text(value: datetime) -> str:
+    return value.astimezone(UTC).isoformat(timespec="seconds")
 
 
 __all__ = [

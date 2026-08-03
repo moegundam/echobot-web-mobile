@@ -24,7 +24,7 @@ from echobot import (
 )
 from echobot.models import LLMResponse, ToolCall
 from echobot.providers.base import LLMProvider
-from echobot.tools import BaseTool, ToolRegistry
+from echobot.tools import BaseTool, ToolRegistry, ViewImageTool
 from echobot.tools.builtin import _decode_command_output
 
 
@@ -189,6 +189,33 @@ class AgentToolLoopTests(unittest.IsolatedAsyncioTestCase):
 
 
 class BasicToolRegistryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_view_image_rejects_absolute_path_outside_workspace(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            workspace = root / "workspace"
+            workspace.mkdir()
+            outside = root / "outside.png"
+            outside.write_bytes(
+                base64.b64decode(
+                    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8u8AAAAASUVORK5CYII="
+                )
+            )
+            attachment_store = AttachmentStore(root / "attachments")
+            registry = ToolRegistry(
+                [ViewImageTool(workspace, attachment_store=attachment_store)]
+            )
+
+            result = await registry.execute(
+                ToolCall(
+                    id="call-outside",
+                    name="view_image",
+                    arguments=json.dumps({"path": str(outside)}),
+                )
+            )
+
+            self.assertTrue(result.is_error)
+            self.assertIn("outside the workspace", result.content)
+
     async def test_view_image_tool_promotes_image_into_model_context(self) -> None:
         tiny_png = base64.b64decode(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8u8AAAAASUVORK5CYII="

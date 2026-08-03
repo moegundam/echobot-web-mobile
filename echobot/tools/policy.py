@@ -74,6 +74,19 @@ class ToolPolicy:
             ToolPermission.NETWORK_PRIVATE,
         }
     )
+    _WRITE_PERMISSIONS = frozenset(
+        {
+            ToolPermission.WRITE_WORKSPACE,
+            ToolPermission.MANAGE_SCHEDULES,
+        }
+    )
+    _EXTERNAL_PERMISSIONS = frozenset(
+        {
+            ToolPermission.NETWORK_PUBLIC,
+            ToolPermission.NETWORK_PRIVATE,
+            ToolPermission.SEND_ATTACHMENTS,
+        }
+    )
 
     def evaluate(
         self,
@@ -82,8 +95,12 @@ class ToolPolicy:
     ) -> ToolPolicyDecision:
         role = str(context.access_role or "").strip().lower()
         route_mode = str(context.route_mode or "").strip().lower()
+        normalized = _normalize_descriptor(descriptor)
+        if isinstance(normalized, str):
+            return ToolPolicyDecision(ToolPolicyOutcome.DENY, normalized)
+        risk, permissions = normalized
 
-        if descriptor.risk is ToolRisk.UNCLASSIFIED:
+        if risk is ToolRisk.UNCLASSIFIED:
             return ToolPolicyDecision(
                 ToolPolicyOutcome.DENY,
                 "Tool must be classified before policy-controlled execution.",
@@ -98,17 +115,30 @@ class ToolPolicy:
                 ToolPolicyOutcome.DENY,
                 "The current access role cannot execute tools.",
             )
-        if context.privacy_mode and descriptor.permissions & self._NETWORK_PERMISSIONS:
+        risk_error = self._risk_floor_error(risk, permissions)
+        if risk_error:
+            return ToolPolicyDecision(ToolPolicyOutcome.DENY, risk_error)
+        if context.privacy_mode and permissions & self._NETWORK_PERMISSIONS:
             return ToolPolicyDecision(
                 ToolPolicyOutcome.DENY,
                 "Privacy mode blocks network tools.",
             )
-        if descriptor.risk is ToolRisk.SYSTEM and not context.allow_system_tools:
+        if risk is ToolRisk.SYSTEM and role != "admin":
+            return ToolPolicyDecision(
+                ToolPolicyOutcome.DENY,
+                "System tools require the admin role.",
+            )
+        if risk is ToolRisk.SYSTEM and not context.allow_system_tools:
             return ToolPolicyDecision(
                 ToolPolicyOutcome.DENY,
                 "System tools are disabled by runtime policy.",
             )
-        if context.scheduled_context and descriptor.risk in {
+        if context.scheduled_context and ToolPermission.REQUEST_USER_INPUT in permissions:
+            return ToolPolicyDecision(
+                ToolPolicyOutcome.DENY,
+                "Scheduled runs cannot pause for interactive user input.",
+            )
+        if context.scheduled_context and risk in {
             ToolRisk.WRITE,
             ToolRisk.EXTERNAL,
             ToolRisk.SYSTEM,
@@ -117,7 +147,7 @@ class ToolPolicy:
                 ToolPolicyOutcome.DENY,
                 "Scheduled runs cannot execute approval-gated tools.",
             )
-        if descriptor.risk in {
+        if risk in {
             ToolRisk.WRITE,
             ToolRisk.EXTERNAL,
             ToolRisk.SYSTEM,
@@ -130,6 +160,52 @@ class ToolPolicy:
             ToolPolicyOutcome.ALLOW,
             "Tool is allowed by runtime policy.",
         )
+
+    def approval_actor_role(self, descriptor: ToolDescriptor) -> str:
+        normalized = _normalize_descriptor(descriptor)
+        if isinstance(normalized, str):
+            return "admin"
+        risk, _permissions = normalized
+        return "admin" if risk is ToolRisk.SYSTEM else "operator"
+
+    def _risk_floor_error(
+        self,
+        risk: ToolRisk,
+        permissions: frozenset[ToolPermission],
+    ) -> str:
+        if (
+            ToolPermission.EXECUTE_COMMAND in permissions
+            and risk is not ToolRisk.SYSTEM
+        ):
+            return "Tool risk is lower than its execute-command permission."
+        if permissions & self._WRITE_PERMISSIONS and risk not in {
+            ToolRisk.WRITE,
+            ToolRisk.SYSTEM,
+        }:
+            return "Tool risk is lower than its write permission."
+        if permissions & self._EXTERNAL_PERMISSIONS and risk not in {
+            ToolRisk.EXTERNAL,
+            ToolRisk.SYSTEM,
+        }:
+            return "Tool risk is lower than its external-side-effect permission."
+        return ""
+
+
+def _normalize_descriptor(
+    descriptor: ToolDescriptor,
+) -> tuple[ToolRisk, frozenset[ToolPermission]] | str:
+    try:
+        risk = ToolRisk(descriptor.risk)
+    except (TypeError, ValueError):
+        return "Tool descriptor has an invalid risk classification."
+
+    permissions: set[ToolPermission] = set()
+    try:
+        for permission in descriptor.permissions:
+            permissions.add(ToolPermission(permission))
+    except (TypeError, ValueError):
+        return "Tool descriptor has an invalid permission classification."
+    return risk, frozenset(permissions)
 
 
 __all__ = [
