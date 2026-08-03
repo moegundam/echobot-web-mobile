@@ -23,6 +23,7 @@ class ToolPermission(str, Enum):
     READ_ATTACHMENTS = "read_attachments"
     SEND_ATTACHMENTS = "send_attachments"
     REQUEST_USER_INPUT = "request_user_input"
+    CALL_MCP = "call_mcp"
 
 
 class ToolPolicyOutcome(str, Enum):
@@ -68,10 +69,11 @@ class ToolPolicyDecision:
 class ToolPolicy:
     """Evaluates runtime policy independently from model instructions."""
 
-    _NETWORK_PERMISSIONS = frozenset(
+    _PRIVACY_BLOCKED_PERMISSIONS = frozenset(
         {
             ToolPermission.NETWORK_PUBLIC,
             ToolPermission.NETWORK_PRIVATE,
+            ToolPermission.CALL_MCP,
         }
     )
     _WRITE_PERMISSIONS = frozenset(
@@ -85,6 +87,7 @@ class ToolPolicy:
             ToolPermission.NETWORK_PUBLIC,
             ToolPermission.NETWORK_PRIVATE,
             ToolPermission.SEND_ATTACHMENTS,
+            ToolPermission.CALL_MCP,
         }
     )
 
@@ -118,10 +121,10 @@ class ToolPolicy:
         risk_error = self._risk_floor_error(risk, permissions)
         if risk_error:
             return ToolPolicyDecision(ToolPolicyOutcome.DENY, risk_error)
-        if context.privacy_mode and permissions & self._NETWORK_PERMISSIONS:
+        if context.privacy_mode and permissions & self._PRIVACY_BLOCKED_PERMISSIONS:
             return ToolPolicyDecision(
                 ToolPolicyOutcome.DENY,
-                "Privacy mode blocks network tools.",
+                "Privacy mode blocks external tool connections.",
             )
         if risk is ToolRisk.SYSTEM and role != "admin":
             return ToolPolicyDecision(

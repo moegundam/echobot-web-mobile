@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import HTTPException, Request, WebSocket
+from fastapi import Depends, HTTPException, Request, WebSocket
 
 from .auth import (
     TRUSTED_USER_STATE_KEY,
@@ -27,6 +27,15 @@ async def require_admin_user(request: Request) -> str:
     if not request_is_admin(request):
         raise HTTPException(status_code=403, detail="Admin access is required")
     return getattr(request.state, TRUSTED_USER_STATE_KEY, "")
+
+
+async def get_admin_runtime(
+    _admin_user: str = Depends(require_admin_user),
+    runtime=Depends(get_app_runtime),
+):
+    """Resolve an owner runtime only after the request passes Admin RBAC."""
+
+    return runtime
 
 
 async def require_operator_user(request: Request) -> str:

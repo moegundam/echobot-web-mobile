@@ -160,6 +160,18 @@ class ToolPolicyTests(unittest.TestCase):
         self.assertEqual(ToolPolicyOutcome.DENY, decision.outcome)
         self.assertIn("privacy", decision.reason.lower())
 
+    def test_privacy_mode_blocks_mcp_even_without_network_permission(self) -> None:
+        decision = ToolPolicy().evaluate(
+            _descriptor(
+                risk=ToolRisk.EXTERNAL,
+                permissions=frozenset({ToolPermission.CALL_MCP}),
+            ),
+            _context(access_role="admin", privacy_mode=True),
+        )
+
+        self.assertEqual(ToolPolicyOutcome.DENY, decision.outcome)
+        self.assertIn("privacy", decision.reason.lower())
+
     def test_system_tool_requires_explicit_runtime_enablement(self) -> None:
         descriptor = _descriptor(
             risk=ToolRisk.SYSTEM,

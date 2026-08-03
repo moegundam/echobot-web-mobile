@@ -10,6 +10,7 @@ from ..agent import AgentCore
 from ..config import configure_runtime_logging, load_env_file
 from ..images import DEFAULT_IMAGE_BUDGET, ImageBudget
 from ..memory import ReMeLightSettings, ReMeLightSupport
+from ..mcp import MCPProfileRepository, MCPRuntimeManager, OfficialMCPClientFactory
 from ..orchestration import (
     ApprovalResumeService,
     ConversationCoordinator,
@@ -39,6 +40,7 @@ from ..runtime.sqlite_sessions import SQLiteSessionStore
 from ..runtime.system_prompt import build_default_system_prompt
 from ..scheduling.cron import CronService
 from ..scheduling.heartbeat import HeartbeatService
+from ..secrets import EnvironmentSecretStore
 from ..skill_support import SkillRegistry
 from ..tools import (
     ApprovalRequestStore,
@@ -108,6 +110,7 @@ class RuntimeContext:
     owner_user_id: str = "local"
     approval_store: ApprovalRequestStore | None = None
     durable_run_store: DurableRunStore | None = None
+    mcp_manager: MCPRuntimeManager | None = None
 
     def close_session_stores(self) -> None:
         """Close optional resource-backed repositories without widening the protocol."""
@@ -254,6 +257,19 @@ def build_runtime_context(
     durable_run_store = DurableRunStore(
         storage_root / "agent_runs" / "runs.sqlite3"
     )
+    mcp_secret_store = EnvironmentSecretStore()
+    mcp_manager = MCPRuntimeManager(
+        MCPProfileRepository(storage_root / "mcp" / "servers.json"),
+        OfficialMCPClientFactory(
+            secret_store=mcp_secret_store,
+            allow_private_network=runtime_controls.web_private_network_enabled,
+            stdio_workspace=tool_workspace,
+            allowed_stdio_commands=_env_csv(
+                "ECHOBOT_MCP_STDIO_ALLOWED_COMMANDS"
+            ),
+        ),
+        mcp_secret_store,
+    )
     tool_policy = ToolPolicy()
     tool_registry_factory = _build_tool_registry_factory(
         options,
@@ -266,6 +282,7 @@ def build_runtime_context(
         owner_user_id=owner_user_id,
         tool_policy=tool_policy,
         approval_store=approval_store,
+        mcp_manager=mcp_manager,
     )
     tool_registry = None
     if session is not None:
@@ -354,6 +371,7 @@ def build_runtime_context(
         owner_user_id=owner_user_id,
         approval_store=approval_store,
         durable_run_store=durable_run_store,
+        mcp_manager=mcp_manager,
     )
 
 
@@ -369,6 +387,7 @@ def _build_tool_registry_factory(
     owner_user_id: str,
     tool_policy: ToolPolicy,
     approval_store: ApprovalRequestStore,
+    mcp_manager: MCPRuntimeManager,
 ) -> ToolRegistryFactory:
     def factory(session_name: str, scheduled_context: bool) -> ToolRegistry | None:
         if options.no_tools:
@@ -400,6 +419,7 @@ def _build_tool_registry_factory(
                 scheduled_context=scheduled_context,
             ),
             approval_store=approval_store,
+            additional_tools=mcp_manager.tool_adapters(),
         )
 
     return factory
@@ -591,6 +611,14 @@ def _env_bool(name: str, default: bool) -> bool:
     if not cleaned:
         return default
     return cleaned not in {"0", "false", "no", "off"}
+
+
+def _env_csv(name: str) -> tuple[str, ...]:
+    return tuple(
+        item.strip()
+        for item in os.environ.get(name, "").split(",")
+        if item.strip()
+    )
 
 
 def _image_budget_from_env() -> ImageBudget:

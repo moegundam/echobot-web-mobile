@@ -83,8 +83,9 @@ flowchart TD
 | 已完成 (Completed) | 記錄目標架構、phase gate 與安全不變條件 | 本文件。 |
 | 已完成 (Completed) | PR1 Tool Policy 與 Approval foundation | 詳見 `openhuman-hardening-pr1-pr2-2026-08-03.md`。 |
 | 已完成 (Completed) | PR2 Durable Run Engine 與 approval resume | 詳見 `openhuman-hardening-pr1-pr2-2026-08-03.md`。 |
-| 進行中 (In progress) | PR3 Native MCP integration | PR2 full regression 通過後開始獨立實作與紀錄。 |
-| 待處理 (Pending) | PR4 至 PR7 | 依序完成 secrets/privacy、memory、model routing、workflows。 |
+| 已完成 (Completed) | PR3 Native MCP integration | 詳見 `native-mcp-pr3-2026-08-03.md`；API/runtime 已完成，管理 UI 待後續階段。 |
+| 進行中 (In progress) | PR4 | 接續完成 secrets/keyring 與 Privacy Mode。 |
+| 待處理 (Pending) | PR5 至 PR7 | 依序完成 memory、model routing、workflows。 |
 
 ### PR0 驗收
 
@@ -176,8 +177,9 @@ Fixed principles:
 | Completed | Recorded the target architecture, phase gates, and security invariants | This document. |
 | Completed | PR1 Tool Policy and Approval foundation | See `openhuman-hardening-pr1-pr2-2026-08-03.md`. |
 | Completed | PR2 Durable Run Engine and approval resume | See `openhuman-hardening-pr1-pr2-2026-08-03.md`. |
-| In progress | PR3 Native MCP integration | Begin an independently recorded implementation after the PR2 full regression gate. |
-| Pending | PR4 through PR7 | Complete secrets/privacy, memory, model routing, and workflows in order. |
+| Completed | PR3 Native MCP integration | See `native-mcp-pr3-2026-08-03.md`; API/runtime are complete and the management UI remains follow-up work. |
+| In progress | PR4 | Continue with secrets/keyring and Privacy Mode. |
+| Pending | PR5 through PR7 | Complete memory, model routing, and workflows in order. |
 
 ### PR0 Acceptance
 

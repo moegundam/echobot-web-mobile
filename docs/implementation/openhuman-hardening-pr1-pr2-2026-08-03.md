@@ -136,7 +136,7 @@ git diff --check
 
 ### 尚未完成邊界
 
-- PR3 Native MCP client、server profile、tool discovery/health 尚未實作。
+- 本紀錄完成當時 PR3 尚未實作；後續完成狀態與邊界見 `native-mcp-pr3-2026-08-03.md`。
 - Privacy Mode/Keyring、Memory v2 與 retention 管理尚未實作。
 - Model Router、provider health/fallback、operation journal 尚未實作。
 - Admin/Console 尚未提供 approval queue、MCP profile、privacy/memory 與 provider health 管理介面。
@@ -277,7 +277,7 @@ Local results on 2026-08-03:
 
 ### Remaining Boundary
 
-- PR3 native MCP client, server profiles, tool discovery, and health are not implemented yet.
+- PR3 was not implemented when this snapshot was recorded; see `native-mcp-pr3-2026-08-03.md` for the later completed scope and boundaries.
 - Privacy Mode/Keyring, Memory v2, and retention controls are not implemented yet.
 - Model Router, provider health/fallback, and the operation journal are not implemented yet.
 - Admin/Console do not yet expose approval queues, MCP profiles, privacy/memory controls, or provider health management.

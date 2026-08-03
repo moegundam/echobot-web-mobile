@@ -17,6 +17,7 @@
 | 部署 | [Local Tunnel](./deployment/local-tunnel.md) | Compose / Python、Cloudflare Access、健康檢查、備份與停止 |
 | 部署 | [Docker](./deployment/docker.md) | 本機 image、GHCR production profile、volume 與安全預設 |
 | 整合 | [Open WebUI stable entry](./deployment/openwebui-stable-entry.md) | Narrow bridge 的固定入口與 smoke |
+| 整合 | [Native MCP PR3](./implementation/native-mcp-pr3-2026-08-03.md) | MCP profiles、discovery、allowlist、approval 與安全操作邊界 |
 | 網站 | [Web site structure](./implementation/echobot-web-site-structure.md) | Stage、Messenger、Console、Admin 與 API 邊界 |
 | 網站 | [Web page links](./implementation/echobot-web-page-links.md) | 可檢查的頁面清單 |
 | 架構 | [Stage event broker](./architecture/stage-event-broker.md) | user/session scope、memory/Redis 邊界 |
@@ -70,6 +71,7 @@ This is the single entrypoint for public repository documentation. Choose docume
 | Deployment | [Local Tunnel](./deployment/local-tunnel.md) | Compose / Python, Cloudflare Access, health, backup, and shutdown |
 | Deployment | [Docker](./deployment/docker.md) | Local image, GHCR production profile, volumes, and security defaults |
 | Integration | [Open WebUI stable entry](./deployment/openwebui-stable-entry.md) | Stable narrow-bridge entrypoint and smoke |
+| Integration | [Native MCP PR3](./implementation/native-mcp-pr3-2026-08-03.md) | MCP profiles, discovery, allowlisting, approval, and security boundaries |
 | Web | [Web site structure](./implementation/echobot-web-site-structure.md) | Stage, Messenger, Console, Admin, and API boundaries |
 | Web | [Web page links](./implementation/echobot-web-page-links.md) | Reviewable page inventory |
 | Architecture | [Stage event broker](./architecture/stage-event-broker.md) | User/session scope and memory/Redis boundaries |

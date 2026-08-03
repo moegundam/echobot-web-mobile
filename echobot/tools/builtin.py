@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -69,6 +70,7 @@ def create_basic_tool_registry(
     policy: ToolPolicy | None = None,
     execution_context: ToolExecutionContext | None = None,
     approval_store: ApprovalRequestStore | None = None,
+    additional_tools: Sequence[BaseTool] = (),
 ) -> ToolRegistry:
     tools: list[BaseTool] = [
         CurrentTimeTool(),
@@ -104,6 +106,7 @@ def create_basic_tool_registry(
                 allow_mutations=allow_cron_mutations,
             )
         )
+    tools.extend(additional_tools)
 
     return ToolRegistry(
         tools,
