@@ -11,12 +11,14 @@ from ..config import configure_runtime_logging, load_env_file
 from ..images import DEFAULT_IMAGE_BUDGET, ImageBudget
 from ..memory import ReMeLightSettings, ReMeLightSupport
 from ..orchestration import (
+    ApprovalResumeService,
     ConversationCoordinator,
     ConversationJobStore,
     DecisionEngine,
     RoleCardRegistry,
     RoleplayEngine,
 )
+from ..orchestration.durable_runs import DurableRunStore
 from ..providers.openai_compatible import (
     OpenAICompatibleProvider,
     OpenAICompatibleSettings,
@@ -38,7 +40,13 @@ from ..runtime.system_prompt import build_default_system_prompt
 from ..scheduling.cron import CronService
 from ..scheduling.heartbeat import HeartbeatService
 from ..skill_support import SkillRegistry
-from ..tools import ToolRegistry, create_basic_tool_registry
+from ..tools import (
+    ApprovalRequestStore,
+    ToolExecutionContext,
+    ToolPolicy,
+    ToolRegistry,
+    create_basic_tool_registry,
+)
 
 
 ToolRegistryFactory = Callable[[str, bool], ToolRegistry | None]
@@ -64,6 +72,7 @@ class RuntimeOptions:
     new_session: str | None = None
     session_store_backend: str = "jsonl"
     agent_session_store_backend: str | None = None
+    owner_user_id: str = "local"
 
 
 @dataclass(slots=True)
@@ -96,10 +105,35 @@ class RuntimeContext:
     dedicated_roleplay_provider: bool = False
     default_temperature: float | None = None
     default_max_tokens: int | None = None
+    owner_user_id: str = "local"
+    approval_store: ApprovalRequestStore | None = None
+    durable_run_store: DurableRunStore | None = None
 
     def close_session_stores(self) -> None:
         """Close optional resource-backed repositories without widening the protocol."""
         close_session_repositories(self.session_store, self.agent_session_store)
+
+    async def close_runtime_stores(self) -> None:
+        """Close every persistence resource while still attempting all owners."""
+
+        failures: list[Exception] = []
+        for store in (self.approval_store, self.durable_run_store):
+            close = getattr(store, "close", None)
+            if not callable(close):
+                continue
+            try:
+                await close()
+            except Exception as exc:
+                failures.append(exc)
+        try:
+            self.close_session_stores()
+        except Exception as exc:
+            failures.append(exc)
+        if failures:
+            details = "; ".join(
+                f"{type(exc).__name__}: {exc}" for exc in failures
+            )
+            raise RuntimeError(f"Runtime store cleanup failed: {details}")
 
 
 def build_runtime_context(
@@ -113,6 +147,7 @@ def build_runtime_context(
     )
     workspace = (options.workspace or Path(".")).resolve()
     storage_root = _storage_root(workspace, options.storage_root)
+    owner_user_id = str(options.owner_user_id or "").strip() or "local"
     tool_workspace = _resolve_optional_workspace(workspace, options.tool_workspace)
     tool_workspace.mkdir(parents=True, exist_ok=True)
     env_file_path = _resolve_runtime_path(workspace, options.env_file)
@@ -213,6 +248,13 @@ def build_runtime_context(
     agent_trace_store = AgentTraceStore(storage_root / "agent_traces")
     session = _load_session(session_store, options) if load_session_state else None
     cron_service = CronService(cron_store_path)
+    approval_store = ApprovalRequestStore(
+        storage_root / "approvals" / "approvals.sqlite3"
+    )
+    durable_run_store = DurableRunStore(
+        storage_root / "agent_runs" / "runs.sqlite3"
+    )
+    tool_policy = ToolPolicy()
     tool_registry_factory = _build_tool_registry_factory(
         options,
         workspace=tool_workspace,
@@ -221,6 +263,9 @@ def build_runtime_context(
         memory_support=memory_support,
         cron_service=cron_service,
         runtime_controls=runtime_controls,
+        owner_user_id=owner_user_id,
+        tool_policy=tool_policy,
+        approval_store=approval_store,
     )
     tool_registry = None
     if session is not None:
@@ -235,6 +280,11 @@ def build_runtime_context(
         default_max_tokens=options.max_tokens,
         default_max_steps=agent_max_steps,
         trace_store=agent_trace_store,
+    )
+    approval_resume_service = ApprovalResumeService(
+        approval_store=approval_store,
+        durable_run_store=durable_run_store,
+        session_runner=session_runner,
     )
     role_registry = RoleCardRegistry.discover(project_root=workspace)
     job_store = ConversationJobStore(storage_root / "jobs" / "jobs.json")
@@ -261,6 +311,7 @@ def build_runtime_context(
             else default_runtime_config.delegated_ack_enabled
         ),
         job_store=job_store,
+        approval_resume_service=approval_resume_service,
     )
     heartbeat_service = None
     if not options.no_heartbeat and _heartbeat_enabled():
@@ -300,6 +351,9 @@ def build_runtime_context(
         dedicated_roleplay_provider=dedicated_roleplay_provider,
         default_temperature=options.temperature,
         default_max_tokens=options.max_tokens,
+        owner_user_id=owner_user_id,
+        approval_store=approval_store,
+        durable_run_store=durable_run_store,
     )
 
 
@@ -312,6 +366,9 @@ def _build_tool_registry_factory(
     memory_support: ReMeLightSupport | None,
     cron_service: CronService,
     runtime_controls: RuntimeControls,
+    owner_user_id: str,
+    tool_policy: ToolPolicy,
+    approval_store: ApprovalRequestStore,
 ) -> ToolRegistryFactory:
     def factory(session_name: str, scheduled_context: bool) -> ToolRegistry | None:
         if options.no_tools:
@@ -329,6 +386,20 @@ def _build_tool_registry_factory(
             ),
             allow_private_network=runtime_controls.web_private_network_enabled,
             shell_safety_mode=runtime_controls.shell_safety_mode,
+            policy=tool_policy,
+            execution_context=ToolExecutionContext(
+                user_id=owner_user_id,
+                access_role="admin",
+                session_name=session_name,
+                run_id=(
+                    f"scheduled-{session_name}"
+                    if scheduled_context
+                    else f"interactive-{session_name}"
+                ),
+                route_mode="force_agent",
+                scheduled_context=scheduled_context,
+            ),
+            approval_store=approval_store,
         )
 
     return factory

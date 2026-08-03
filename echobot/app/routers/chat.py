@@ -7,21 +7,23 @@ from contextlib import suppress
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 
+from ...orchestration import SessionTurnConflictError
 from ...turn_inputs import (
     has_file_processing_capability,
     resolve_attachment_files,
     resolve_attachment_images,
     resolve_file_attachment_route_mode,
 )
+from ..mappers import chat_job_response_from_job, chat_job_summary_from_job
 from ..schemas import (
     ChatJobResponse,
     ChatJobsResponse,
-    ChatJobSummaryModel,
     ChatJobTraceResponse,
     ChatRequest,
     ChatResponse,
 )
-from ..state import get_app_runtime, get_request_is_admin, require_admin_user
+from ..auth import AccessRole
+from ..state import get_app_runtime, get_request_access_role, require_admin_user
 
 
 router = APIRouter(tags=["chat"])
@@ -31,7 +33,7 @@ router = APIRouter(tags=["chat"])
 async def run_chat(
     request: ChatRequest,
     runtime=Depends(get_app_runtime),
-    request_is_admin: bool = Depends(get_request_is_admin),
+    access_role: AccessRole = Depends(get_request_access_role),
 ) -> ChatResponse:
     try:
         image_urls = await _resolve_chat_images(
@@ -54,12 +56,19 @@ async def run_chat(
                 request,
                 runtime,
                 has_file_attachments=bool(file_attachments),
-                request_is_admin=request_is_admin,
+                request_can_operate=access_role in {
+                    AccessRole.ADMIN,
+                    AccessRole.OPERATOR,
+                },
             ),
             response_language=request.response_language,
+            actor_user_id=runtime.context.owner_user_id,
+            actor_role=access_role.value,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except SessionTurnConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
@@ -82,7 +91,7 @@ async def run_chat(
 async def run_chat_stream(
     request: ChatRequest,
     runtime=Depends(get_app_runtime),
-    request_is_admin: bool = Depends(get_request_is_admin),
+    access_role: AccessRole = Depends(get_request_access_role),
 ) -> StreamingResponse:
     queue: asyncio.Queue[bytes | None] = asyncio.Queue()
 
@@ -118,10 +127,15 @@ async def run_chat_stream(
                     request,
                     runtime,
                     has_file_attachments=bool(file_attachments),
-                    request_is_admin=request_is_admin,
+                    request_can_operate=access_role in {
+                        AccessRole.ADMIN,
+                        AccessRole.OPERATOR,
+                    },
                 ),
                 on_chunk=on_chunk,
                 response_language=request.response_language,
+                actor_user_id=runtime.context.owner_user_id,
+                actor_role=access_role.value,
             )
         except HTTPException as exc:
             await queue.put(
@@ -139,6 +153,16 @@ async def run_chat_stream(
                     {
                         "type": "error",
                         "message": str(exc),
+                    }
+                )
+            )
+        except SessionTurnConflictError as exc:
+            await queue.put(
+                _stream_payload_bytes(
+                    {
+                        "type": "error",
+                        "message": str(exc),
+                        "status_code": 409,
                     }
                 )
             )
@@ -208,7 +232,7 @@ async def list_chat_jobs(
         limit=limit,
     )
     return ChatJobsResponse(
-        jobs=[_build_chat_job_summary(job) for job in jobs],
+        jobs=[chat_job_summary_from_job(job) for job in jobs],
     )
 
 
@@ -221,7 +245,7 @@ async def get_chat_job(
     if job is None:
         raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
 
-    return _build_chat_job_response(job)
+    return chat_job_response_from_job(job)
 
 
 @router.get("/chat/jobs/{job_id}/trace", response_model=ChatJobTraceResponse)
@@ -251,7 +275,7 @@ async def cancel_chat_job(
     if job is None:
         raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
 
-    return _build_chat_job_response(job)
+    return chat_job_response_from_job(job)
 
 
 @router.post("/chat/jobs/{job_id}/retry", response_model=ChatResponse)
@@ -284,48 +308,6 @@ async def retry_chat_job(
 
 def _stream_payload_bytes(payload: dict[str, object]) -> bytes:
     return (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
-
-
-def _build_chat_job_response(job) -> ChatJobResponse:
-    response_text = job.final_response or job.immediate_response
-    return ChatJobResponse(
-        job_id=job.job_id,
-        session_name=job.session_name,
-        prompt=job.prompt,
-        role_name=job.role_name,
-        status=job.status,
-        attempt=job.attempt,
-        retry_of_job_id=job.retry_of_job_id,
-        can_retry=job.status in {"failed", "cancelled"},
-        response=response_text,
-        response_content=job.final_response_content or response_text,
-        error=job.error,
-        steps=job.steps,
-        pending_user_input=job.pending_user_input,
-        pending_approval=job.pending_approval,
-        created_at=job.created_at,
-        started_at=job.started_at,
-        finished_at=job.finished_at,
-        updated_at=job.updated_at,
-    )
-
-
-def _build_chat_job_summary(job) -> ChatJobSummaryModel:
-    return ChatJobSummaryModel(
-        job_id=job.job_id,
-        session_name=job.session_name,
-        prompt=job.prompt,
-        role_name=job.role_name,
-        status=job.status,
-        attempt=job.attempt,
-        retry_of_job_id=job.retry_of_job_id,
-        can_retry=job.status in {"failed", "cancelled"},
-        error=job.error,
-        created_at=job.created_at,
-        started_at=job.started_at,
-        finished_at=job.finished_at,
-        updated_at=job.updated_at,
-    )
 
 
 async def _resolve_chat_images(
@@ -363,13 +345,13 @@ async def _resolve_effective_route_mode(
     runtime,
     *,
     has_file_attachments: bool,
-    request_is_admin: bool,
+    request_can_operate: bool,
 ):
-    if not request_is_admin:
+    if not request_can_operate:
         if request.route_mode in {"auto", "force_agent"}:
             raise HTTPException(
                 status_code=403,
-                detail="Agent route mode requires admin access",
+                detail="Agent route mode requires operator access",
             )
         return "chat_only"
 

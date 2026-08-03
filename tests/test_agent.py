@@ -32,7 +32,14 @@ from echobot.runtime.session_runner import SessionAgentRunner
 from echobot.runtime.sessions import SessionStore
 from echobot.runtime.turns import run_agent_turn
 from echobot.skill_support import SkillRegistry
-from echobot.tools import BaseTool, ToolExecutionOutput, ToolRegistry
+from echobot.tools import (
+    ApprovalRequest,
+    BaseTool,
+    ToolExecutionContext,
+    ToolExecutionOutput,
+    ToolRegistry,
+)
+from echobot.tools.approvals import tool_arguments_sha256
 
 
 class FakeProvider(LLMProvider):
@@ -605,6 +612,46 @@ class AgentCoreTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual("handoff", second_call[0].content)
 
+    async def test_continue_with_tools_resumes_without_adding_a_user_turn(self) -> None:
+        provider = FakeProvider()
+        agent = AgentCore(provider)
+        pending_call = ToolCall(
+            id="call_resume",
+            name="echo_tool",
+            arguments='{"text":"approved"}',
+        )
+        tool_result = LLMMessage(
+            role="tool",
+            content='{"echo":"approved"}',
+            tool_call_id=pending_call.id,
+        )
+        history = [
+            LLMMessage(role="user", content="continue the task"),
+            LLMMessage(
+                role="assistant",
+                content="",
+                tool_calls=[pending_call],
+            ),
+            tool_result,
+        ]
+
+        result = await agent.continue_with_tools(
+            history=history,
+            continued_messages=[tool_result],
+            tool_registry=ToolRegistry([EchoTool()]),
+            start_step=2,
+        )
+
+        self.assertEqual("ok", result.response.message.content)
+        self.assertEqual(
+            ["user", "assistant", "tool"],
+            [message.role for message in provider.last_messages],
+        )
+        self.assertEqual(
+            ["tool", "assistant"],
+            [message.role for message in result.new_messages],
+        )
+
     async def test_ask_with_tools_promotes_tool_images_into_next_user_message(self) -> None:
         provider = FakeImageToolProvider()
         agent = AgentCore(provider)
@@ -709,6 +756,84 @@ class RunAgentTurnTests(unittest.IsolatedAsyncioTestCase):
 
 
 class SessionAgentRunnerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_runner_executes_original_approved_tool_then_continues(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            session_store = SessionStore(Path(temp_dir) / "sessions")
+            session = session_store.load_or_create_session("demo")
+            pending_call = ToolCall(
+                id="call_resume",
+                name="echo_tool",
+                arguments='{"text":"approved"}',
+            )
+            session.history = [
+                LLMMessage(role="user", content="continue"),
+                LLMMessage(
+                    role="assistant",
+                    content="",
+                    tool_calls=[pending_call],
+                ),
+                LLMMessage(
+                    role="tool",
+                    content=(
+                        '{"status":"approval_required",'
+                        '"approval_id":"approval-1",'
+                        '"tool_name":"echo_tool"}'
+                    ),
+                    tool_call_id=pending_call.id,
+                ),
+                LLMMessage(role="assistant", content="waiting"),
+            ]
+            session_store.save_session(session)
+            provider = FakeProvider()
+            runner = SessionAgentRunner(
+                AgentCore(provider),
+                session_store,
+                tool_registry_factory=lambda *_args: ToolRegistry([EchoTool()]),
+            )
+            approval = ApprovalRequest(
+                approval_id="approval-1",
+                user_id="local",
+                session_name="demo",
+                run_id="job-1",
+                step_id="1",
+                tool_call_id=pending_call.id,
+                tool_name=pending_call.name,
+                arguments_sha256=tool_arguments_sha256({"text": "approved"}),
+                status="approved",
+                created_at="2026-08-03T00:00:00+00:00",
+                updated_at="2026-08-03T00:00:00+00:00",
+                approved_by="local",
+                required_actor_role="operator",
+                expires_at="2026-08-03T01:00:00+00:00",
+            )
+            context = ToolExecutionContext(
+                user_id="local",
+                access_role="admin",
+                session_name="demo",
+                run_id="job-1",
+            )
+
+            dispatch = await runner.execute_approved_tool(
+                "demo",
+                approval=approval,
+                execution_context=context,
+            )
+            result = await runner.continue_after_approved_tool(
+                "demo",
+                approval=approval,
+                execution_context=context,
+                dispatch=dispatch,
+            )
+
+            self.assertEqual("ok", result.agent_result.response.message.content)
+            roles = [message.role for message in result.session.history]
+            self.assertEqual(["user", "assistant", "tool", "assistant"], roles)
+            self.assertNotIn("waiting", [message.content for message in result.session.history])
+            self.assertEqual(
+                ["user", "assistant", "tool"],
+                [message.role for message in provider.last_messages],
+            )
+
     async def test_run_prompt_uses_configured_default_max_steps(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             session_store = SessionStore(Path(temp_dir) / "sessions")

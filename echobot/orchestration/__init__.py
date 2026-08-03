@@ -1,4 +1,10 @@
-from .coordinator import ConversationCoordinator
+from .coordinator import ConversationCoordinator, SessionTurnConflictError
+from .approval_resume import (
+    ApprovalResumeOutcome,
+    ApprovalResumeService,
+    ContinuationRetryAuthorization,
+    ToolResultReconciliationAuthorization,
+)
 from .decision import DecisionEngine, RouteDecision
 from .jobs import ConversationJob, ConversationJobStore, OrchestratedTurnResult
 from .durable_runs import (
@@ -32,6 +38,10 @@ from .turn_runtime import ConversationTurnRuntime, TurnRuntimeResolver
 
 __all__ = [
     "DurableAgentRun",
+    "ApprovalResumeOutcome",
+    "ApprovalResumeService",
+    "ContinuationRetryAuthorization",
+    "ToolResultReconciliationAuthorization",
     "DurableRunEngine",
     "DurableRunIntegrityError",
     "DurableRunLeaseConflict",
@@ -39,6 +49,7 @@ __all__ = [
     "DurableRunStep",
     "DurableRunStore",
     "ConversationCoordinator",
+    "SessionTurnConflictError",
     "ConversationTurnRuntime",
     "ConversationJob",
     "ConversationJobStore",

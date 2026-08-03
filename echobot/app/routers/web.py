@@ -92,7 +92,7 @@ def _web_access_context(access_role: AccessRole) -> WebAccessContextModel:
         role=access_role.value,
         can_access_console=access_role in {AccessRole.ADMIN, AccessRole.OPERATOR},
         can_manage_admin=access_role is AccessRole.ADMIN,
-        can_use_agent=access_role is AccessRole.ADMIN,
+        can_use_agent=access_role in {AccessRole.ADMIN, AccessRole.OPERATOR},
     )
 
 

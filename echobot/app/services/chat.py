@@ -4,11 +4,14 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from ...models import FileInput, ImageInput
+from ...tools import ApprovalRequest
 from ...orchestration import (
+    ContinuationRetryAuthorization,
     ConversationCoordinator,
     ConversationJob,
     OrchestratedTurnResult,
     RouteMode,
+    ToolResultReconciliationAuthorization,
 )
 
 
@@ -32,6 +35,8 @@ class ChatService:
         role_name: str | None = None,
         route_mode: RouteMode | None = None,
         response_language: str | None = None,
+        actor_user_id: str = "local",
+        actor_role: str = "user",
     ) -> OrchestratedTurnResult:
         result = await self._coordinator.handle_user_turn(
             session_name,
@@ -41,6 +46,8 @@ class ChatService:
             role_name=role_name,
             route_mode=route_mode,
             response_language=response_language,
+            actor_user_id=actor_user_id,
+            actor_role=actor_role,
         )
         return result
 
@@ -55,6 +62,8 @@ class ChatService:
         route_mode: RouteMode | None = None,
         on_chunk: StreamCallback | None = None,
         response_language: str | None = None,
+        actor_user_id: str = "local",
+        actor_role: str = "user",
     ) -> OrchestratedTurnResult:
         result = await self._coordinator.handle_user_turn_stream(
             session_name,
@@ -65,6 +74,8 @@ class ChatService:
             route_mode=route_mode,
             on_chunk=on_chunk,
             response_language=response_language,
+            actor_user_id=actor_user_id,
+            actor_role=actor_role,
         )
         return result
 
@@ -124,3 +135,93 @@ class ChatService:
     async def retry_job(self, job_id: str) -> OrchestratedTurnResult:
         result = await self._coordinator.retry_job(job_id)
         return result
+
+    async def list_tool_approvals(
+        self,
+        *,
+        owner_user_id: str,
+        session_name: str | None = None,
+        status: str | None = None,
+        limit: int = 100,
+    ) -> list[ApprovalRequest]:
+        return await self._coordinator.list_tool_approvals(
+            owner_user_id=owner_user_id,
+            session_name=session_name,
+            status=status,
+            limit=limit,
+        )
+
+    async def approve_tool_approval(
+        self,
+        approval_id: str,
+        *,
+        owner_user_id: str,
+        actor_role: str,
+    ) -> ApprovalRequest:
+        return await self._coordinator.approve_tool_approval(
+            approval_id,
+            owner_user_id=owner_user_id,
+            actor_role=actor_role,
+        )
+
+    async def reject_tool_approval(
+        self,
+        approval_id: str,
+        *,
+        owner_user_id: str,
+        actor_role: str,
+    ) -> ConversationJob:
+        return await self._coordinator.reject_tool_approval(
+            approval_id,
+            owner_user_id=owner_user_id,
+            actor_role=actor_role,
+        )
+
+    async def resume_tool_approval(
+        self,
+        approval_id: str,
+        *,
+        owner_user_id: str,
+        actor_role: str,
+    ) -> ConversationJob:
+        return await self._coordinator.resume_tool_approval(
+            approval_id,
+            owner_user_id=owner_user_id,
+            actor_role=actor_role,
+        )
+
+    async def reconcile_unreceipted_continuation_retry(
+        self,
+        approval_id: str,
+        *,
+        owner_user_id: str,
+        actor_role: str,
+        acknowledge_unreceipted_continuation: bool,
+    ) -> tuple[ContinuationRetryAuthorization, ConversationJob]:
+        return await self._coordinator.reconcile_unreceipted_continuation_retry(
+            approval_id,
+            owner_user_id=owner_user_id,
+            actor_role=actor_role,
+            acknowledge_unreceipted_continuation=(
+                acknowledge_unreceipted_continuation
+            ),
+        )
+
+    async def reconcile_unreceipted_tool_result(
+        self,
+        approval_id: str,
+        *,
+        owner_user_id: str,
+        actor_role: str,
+        acknowledge_tool_result_is_verified: bool,
+        result_content: str,
+    ) -> tuple[ToolResultReconciliationAuthorization, ConversationJob]:
+        return await self._coordinator.reconcile_unreceipted_tool_result(
+            approval_id,
+            owner_user_id=owner_user_id,
+            actor_role=actor_role,
+            acknowledge_tool_result_is_verified=(
+                acknowledge_tool_result_is_verified
+            ),
+            result_content=result_content,
+        )

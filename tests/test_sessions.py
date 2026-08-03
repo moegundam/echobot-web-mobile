@@ -3,8 +3,14 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from echobot import ChatSession, LLMMessage, SessionStore, ToolCall
+from echobot.atomic_files import (
+    AtomicWriteCommitUncertainError,
+    DurableUnlinkCommitUncertainError,
+    durable_unlink,
+)
 from echobot.runtime.sessions import MAX_SESSION_NAME_LENGTH, normalize_session_name
 
 
@@ -35,6 +41,57 @@ class SessionStoreTests(unittest.TestCase):
                 session_store.compare_and_set_current_session("newer", None),
             )
             self.assertIsNone(session_store.get_current_session_name())
+
+    def test_compare_and_set_current_session_clear_is_durable(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            session_store = SessionStore(Path(temp_dir) / "sessions")
+            session_store.create_session("current")
+
+            self.assertTrue(
+                session_store.compare_and_set_current_session("current", None),
+            )
+            self.assertFalse(session_store.index_file.exists())
+            self.assertEqual((None, 0), session_store.get_current_session_pointer())
+
+    def test_compare_and_set_current_session_clear_reports_post_unlink_failure(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            session_store = SessionStore(Path(temp_dir) / "sessions")
+            session_store.create_session("current")
+
+            with patch(
+                "echobot.atomic_files._fsync_directory",
+                side_effect=OSError("simulated directory fsync failure"),
+            ):
+                with self.assertRaises(DurableUnlinkCommitUncertainError):
+                    session_store.compare_and_set_current_session("current", None)
+
+            self.assertFalse(session_store.index_file.exists())
+            self.assertEqual((None, 0), session_store.get_current_session_pointer())
+
+    def test_durable_unlink_missing_file_is_idempotent(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            missing_path = Path(temp_dir) / "missing.jsonl"
+
+            durable_unlink(missing_path)
+            durable_unlink(missing_path)
+
+            self.assertFalse(missing_path.exists())
+
+    def test_durable_unlink_retry_after_uncertain_commit_is_safe(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target = Path(temp_dir) / "pointer.jsonl"
+            target.write_text("current\n", encoding="utf-8")
+
+            with patch(
+                "echobot.atomic_files._fsync_directory",
+                side_effect=OSError("simulated directory fsync failure"),
+            ):
+                with self.assertRaises(DurableUnlinkCommitUncertainError):
+                    durable_unlink(target)
+                self.assertFalse(target.exists())
+                durable_unlink(target)
 
     def test_pointer_revision_rejects_same_name_aba(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -154,6 +211,99 @@ class SessionStoreTests(unittest.TestCase):
             self.assertEqual(4, len(lines))
             self.assertIn('"type": "session"', lines[0])
             self.assertIn('"type": "message"', lines[1])
+
+    def test_save_session_is_atomic_private_and_cleans_failed_temporary_file(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            sessions_dir = Path(temp_dir) / "sessions"
+            session_store = SessionStore(sessions_dir)
+            session = ChatSession(
+                name="demo",
+                history=[LLMMessage(role="assistant", content="before")],
+                updated_at="",
+            )
+            session_store.save_session(session)
+            session_path = sessions_dir / "demo.jsonl"
+            previous_content = session_path.read_text(encoding="utf-8")
+
+            session.history.append(LLMMessage(role="assistant", content="after"))
+            with patch(
+                "echobot.atomic_files.os.replace",
+                side_effect=OSError("simulated replace failure"),
+            ):
+                with self.assertRaisesRegex(OSError, "replace failure"):
+                    session_store.save_session(session)
+
+            self.assertEqual(previous_content, session_path.read_text(encoding="utf-8"))
+            self.assertEqual("before", session_store.load_session("demo").history[-1].content)
+            self.assertEqual([], list(sessions_dir.glob(".*.tmp")))
+            self.assertEqual(0o600, session_path.stat().st_mode & 0o777)
+
+    def test_save_session_commit_uncertain_keeps_new_file_visible_and_retry_safe(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            sessions_dir = Path(temp_dir) / "sessions"
+            session_store = SessionStore(sessions_dir)
+            session = ChatSession(
+                name="new-session",
+                history=[LLMMessage(role="assistant", content="saved")],
+                updated_at="",
+            )
+            session_path = sessions_dir / "new-session.jsonl"
+
+            with patch(
+                "echobot.atomic_files._fsync_directory",
+                side_effect=OSError("simulated directory fsync failure"),
+            ):
+                with self.assertRaises(AtomicWriteCommitUncertainError):
+                    session_store.save_session(session)
+
+            self.assertTrue(session_path.exists())
+            self.assertEqual(
+                "saved",
+                session_store.load_session("new-session").history[0].content,
+            )
+            self.assertEqual(0o600, session_path.stat().st_mode & 0o777)
+
+            session_store.save_session(session)
+            self.assertEqual(
+                "saved",
+                session_store.load_session("new-session").history[0].content,
+            )
+            self.assertEqual(0o600, session_path.stat().st_mode & 0o777)
+
+    def test_current_session_commit_uncertain_keeps_new_pointer_visible_and_retry_safe(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            sessions_dir = Path(temp_dir) / "sessions"
+            session_store = SessionStore(sessions_dir)
+            session_store.create_session("alpha")
+            session_store.create_session("beta")
+            session_store.set_current_session("alpha")
+            _, old_revision = session_store.get_current_session_pointer()
+
+            with patch(
+                "echobot.atomic_files._fsync_directory",
+                side_effect=OSError("simulated directory fsync failure"),
+            ):
+                with self.assertRaises(AtomicWriteCommitUncertainError):
+                    session_store.set_current_session("beta")
+
+            current_name, uncertain_revision = session_store.get_current_session_pointer()
+            self.assertEqual("beta", current_name)
+            self.assertEqual(old_revision + 1, uncertain_revision)
+            self.assertEqual(0o600, session_store.index_file.stat().st_mode & 0o777)
+
+            session_store.set_current_session("beta")
+            self.assertEqual("beta", session_store.get_current_session_name())
+            self.assertEqual(
+                old_revision + 2,
+                session_store.get_current_session_pointer()[1],
+            )
+            self.assertEqual(0o600, session_store.index_file.stat().st_mode & 0o777)
 
     def test_save_and_load_session_preserves_structured_message_content(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

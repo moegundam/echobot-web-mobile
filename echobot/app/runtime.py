@@ -235,13 +235,25 @@ class AppRuntime:
         if self.asr_service is not None:
             await _attempt_cleanup(failures, "asr", self.asr_service.close)
         if self.context is not None:
-            close_session_stores = getattr(self.context, "close_session_stores", None)
-            if callable(close_session_stores):
+            close_runtime_stores = getattr(self.context, "close_runtime_stores", None)
+            if callable(close_runtime_stores):
                 await _attempt_cleanup(
                     failures,
-                    "session repositories",
-                    close_session_stores,
+                    "runtime stores",
+                    close_runtime_stores,
                 )
+            else:
+                close_session_stores = getattr(
+                    self.context,
+                    "close_session_stores",
+                    None,
+                )
+                if callable(close_session_stores):
+                    await _attempt_cleanup(
+                        failures,
+                        "session repositories",
+                        close_session_stores,
+                    )
         close_stage_broker = getattr(self.stage_event_broker, "close", None)
         if callable(close_stage_broker):
             await _attempt_cleanup(

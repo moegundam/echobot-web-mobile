@@ -121,6 +121,8 @@ async def run_openwebui_chat(
         normalized_session_name(request.session_name),
         request.prompt,
         route_mode=route_mode,
+        actor_user_id=target_runtime.context.owner_user_id,
+        actor_role=("operator" if route_mode != "chat_only" else "user"),
     )
     if result.response_text.strip():
         payload = await apply_character_emotion_map(

@@ -200,6 +200,8 @@ class GatewayRuntime:
                         has_file_attachments=bool(file_attachments),
                     )
                 ),
+                actor_user_id=self._context.owner_user_id,
+                actor_role="user",
                 completion_callback=self._completion_callback_for_session(
                     session_name,
                     immediate_response_sent=immediate_response_sent,

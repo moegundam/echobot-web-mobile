@@ -113,6 +113,7 @@ class UserScopedRuntime:
             storage_root=self.storage_root,
             tool_workspace=self.storage_root / "workspace",
             memory_workspace=self.storage_root / "memory",
+            owner_user_id=user_storage_key(self.user_id),
         )
         self.context = self.parent._context_builder(options)
         self.asr_service = self.parent._asr_service_builder(self.context.workspace)
@@ -159,10 +160,22 @@ class UserScopedRuntime:
         if self.asr_service is not None:
             await _attempt_async_cleanup(failures, "asr", self.asr_service.close)
         if self.context is not None:
-            try:
-                self.context.close_session_stores()
-            except Exception as exc:
-                failures.append(("session repositories", exc))
+            close_runtime_stores = getattr(
+                self.context,
+                "close_runtime_stores",
+                None,
+            )
+            if callable(close_runtime_stores):
+                await _attempt_async_cleanup(
+                    failures,
+                    "runtime stores",
+                    close_runtime_stores,
+                )
+            else:
+                try:
+                    self.context.close_session_stores()
+                except Exception as exc:
+                    failures.append(("session repositories", exc))
         self._started = False
         if failures:
             raise UserScopedRuntimeStopError(failures)

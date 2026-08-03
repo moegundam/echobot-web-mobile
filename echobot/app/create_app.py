@@ -5,6 +5,8 @@ from dataclasses import replace
 from pathlib import Path
 
 from fastapi import Depends, FastAPI
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -37,6 +39,7 @@ from .routers import (
     session_catalog,
     sessions,
     stage,
+    tool_approvals,
     web,
 )
 from .runtime import ASRServiceBuilder, AppRuntime, RuntimeContextBuilder, TTSServiceBuilder
@@ -82,6 +85,19 @@ def create_app(
         description="Runtime API for the EchoBot Web, Console, Stage, Messenger, and Admin interfaces.",
         lifespan=lifespan,
     )
+
+    @app.exception_handler(RequestValidationError)
+    async def redacted_validation_error(_request, exc: RequestValidationError):
+        errors = []
+        for error in exc.errors():
+            redacted = dict(error)
+            redacted.pop("input", None)
+            errors.append(redacted)
+        return JSONResponse(
+            status_code=422,
+            content={"detail": jsonable_encoder(errors)},
+        )
+
     deployment_security_config = DeploymentSecurityConfig.from_env()
     trusted_user_config = TrustedUserConfig.from_env()
     admin_access_config = AdminAccessConfig.from_env()
@@ -169,6 +185,7 @@ def create_app(
     app.include_router(channels.router, prefix="/api")
     app.include_router(deployment.router, prefix="/api")
     app.include_router(stage.router, prefix="/api")
+    app.include_router(tool_approvals.router, prefix="/api")
     app.include_router(openwebui.router, prefix="/api")
     app.include_router(web.router, prefix="/api")
     return app

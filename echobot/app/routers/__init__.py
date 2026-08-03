@@ -13,6 +13,7 @@ from . import (
     session_catalog,
     sessions,
     stage,
+    tool_approvals,
     web,
 )
 
@@ -31,5 +32,6 @@ __all__ = [
     "session_catalog",
     "sessions",
     "stage",
+    "tool_approvals",
     "web",
 ]

@@ -81,15 +81,14 @@ flowchart TD
 | 已完成 (Completed) | 查核本 repo 的 MIT provenance | `LICENSE` 保留 KdaiP 與 moegundam 聲明。 |
 | 已完成 (Completed) | 查核 OpenHuman 參考來源與 GPL-3.0 邊界 | 本文件記錄 reference-only 與禁止搬碼規則。 |
 | 已完成 (Completed) | 記錄目標架構、phase gate 與安全不變條件 | 本文件。 |
-| 進行中 (In progress) | 無功能實作項目由本文件宣告進行中 | 下一個實作批次必須另行記錄開始時間、變更範圍與測試。 |
-| 待處理 (Pending) | PR1 Tool Policy 與 Approval foundation | 先寫負向測試，再加入最小相容實作。 |
-| 待處理 (Pending) | PR2 Durable Run Engine | PR1 policy gate 通過後開始。 |
-| 待處理 (Pending) | PR3 Native MCP integration | PR2 checkpoint/resume 穩定後開始。 |
+| 已完成 (Completed) | PR1 Tool Policy 與 Approval foundation | 詳見 `openhuman-hardening-pr1-pr2-2026-08-03.md`。 |
+| 已完成 (Completed) | PR2 Durable Run Engine 與 approval resume | 詳見 `openhuman-hardening-pr1-pr2-2026-08-03.md`。 |
+| 進行中 (In progress) | PR3 Native MCP integration | PR2 full regression 通過後開始獨立實作與紀錄。 |
 | 待處理 (Pending) | PR4 至 PR7 | 依序完成 secrets/privacy、memory、model routing、workflows。 |
 
 ### PR0 驗收
 
-- 文件中沒有宣稱 PR1 至 PR7 已實作。
+- PR0 建立當時沒有宣稱 PR1 至 PR7 已實作；後續完成狀態以各 phase 工程紀錄為準。
 - OpenHuman 只列為設計參考，沒有程式碼或資產搬移。
 - EchoBot MIT provenance 與新增修改聲明維持不變。
 - 後續每一階段都必須留下變更清單、測試指令、結果與未完成邊界。
@@ -175,15 +174,14 @@ Fixed principles:
 | Completed | Verified this repository's MIT provenance | `LICENSE` retains the KdaiP and moegundam notices. |
 | Completed | Verified the OpenHuman reference and GPL-3.0 boundary | This record defines reference-only use and the no-code-copy rule. |
 | Completed | Recorded the target architecture, phase gates, and security invariants | This document. |
-| In progress | No feature implementation is claimed as in progress by this record | The next implementation batch must separately record start time, scope, and tests. |
-| Pending | PR1 Tool Policy and Approval foundation | Write negative tests first, then add the smallest compatible implementation. |
-| Pending | PR2 Durable Run Engine | Start after the PR1 policy gate passes. |
-| Pending | PR3 Native MCP integration | Start after checkpoint/resume behavior is stable. |
+| Completed | PR1 Tool Policy and Approval foundation | See `openhuman-hardening-pr1-pr2-2026-08-03.md`. |
+| Completed | PR2 Durable Run Engine and approval resume | See `openhuman-hardening-pr1-pr2-2026-08-03.md`. |
+| In progress | PR3 Native MCP integration | Begin an independently recorded implementation after the PR2 full regression gate. |
 | Pending | PR4 through PR7 | Complete secrets/privacy, memory, model routing, and workflows in order. |
 
 ### PR0 Acceptance
 
-- The record does not claim that PR1 through PR7 are implemented.
+- At PR0 creation time this record did not claim PR1 through PR7 were implemented; later phase records are authoritative for current status.
 - OpenHuman remains a design reference; no source or assets are imported.
 - EchoBot's MIT provenance and modification notice remain unchanged.
 - Every later phase must record changed paths, test commands, results, and unfinished boundaries.

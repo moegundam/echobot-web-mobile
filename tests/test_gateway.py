@@ -90,6 +90,8 @@ class FakeCronSetupRunner:
         temperature=None,
         max_tokens=None,
         trace_run_id=None,
+        execution_context=None,
+        provider=None,
     ) -> SessionRunResult:
         del (
             image_urls,
@@ -99,6 +101,8 @@ class FakeCronSetupRunner:
             temperature,
             max_tokens,
             trace_run_id,
+            execution_context,
+            provider,
         )
         tool_call = ToolCall(
             id="cron_add_1",

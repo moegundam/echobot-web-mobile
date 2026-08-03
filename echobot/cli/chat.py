@@ -262,6 +262,8 @@ async def _main_async(args: argparse.Namespace) -> None:
                 execution = await coordinator.handle_user_turn_stream(
                     command_context.session_name,
                     prompt,
+                    actor_user_id="local",
+                    actor_role="admin",
                     on_chunk=on_chunk,
                     completion_callback=_build_async_cli_notifier(
                         command_context.session_name

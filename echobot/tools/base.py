@@ -262,6 +262,16 @@ class ToolRegistry:
             arguments_sha256=arguments_sha256,
             required_actor_role=self._policy.approval_actor_role(descriptor),
         )
+        approval_metadata = {
+            "approval_id": request.approval_id,
+            "tool_name": tool_call.name,
+            "tool_call_id": tool_call.id,
+            "arguments_sha256": arguments_sha256,
+            "step_id": request.step_id,
+            "run_id": request.run_id,
+            "required_actor_role": request.required_actor_role,
+            "expires_at": request.expires_at,
+        }
         return ToolResult(
             call_id=tool_call.id,
             tool_name=tool_call.name,
@@ -276,10 +286,7 @@ class ToolRegistry:
                 action="request_approval",
                 status="waiting_for_approval",
                 response_content="Tool execution is waiting for operator approval.",
-                metadata={
-                    "approval_id": request.approval_id,
-                    "tool_name": tool_call.name,
-                },
+                metadata=approval_metadata,
             ),
         )
 

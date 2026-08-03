@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -195,6 +195,81 @@ class ChatJobSummaryModel(BaseModel):
 
 class ChatJobsResponse(BaseModel):
     jobs: list[ChatJobSummaryModel] = Field(default_factory=list)
+
+
+class ToolApprovalModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    approval_id: str
+    session_name: str
+    job_id: str
+    tool_name: str
+    status: str
+    required_actor_role: str
+    created_at: str
+    updated_at: str
+    expires_at: str
+
+
+class ToolApprovalsResponse(BaseModel):
+    approvals: list[ToolApprovalModel] = Field(default_factory=list)
+
+
+class ToolApprovalActionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ToolApprovalContinuationRetryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    acknowledge_unreceipted_continuation: Literal[True]
+
+
+class ToolApprovalContinuationWarningModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: Literal["unreceipted_continuation"] = "unreceipted_continuation"
+    message: str
+
+
+class ToolApprovalContinuationRetryResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    approval_id: str
+    job_id: str
+    continuation_run_id: str
+    step_id: Literal["continue-model"] = "continue-model"
+    resolution: Literal["retry_authorized"] = "retry_authorized"
+    resume_required: Literal[True] = True
+    job: ChatJobResponse
+    warning: ToolApprovalContinuationWarningModel
+
+
+class ToolApprovalResultReconciliationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    acknowledge_tool_result_is_verified: Literal[True]
+    result_content: str = Field(..., min_length=1, max_length=16 * 1024)
+
+
+class ToolApprovalResultReconciliationWarningModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: Literal["unreceipted_tool_result"] = "unreceipted_tool_result"
+    message: str
+
+
+class ToolApprovalResultReconciliationResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    approval_id: str
+    job_id: str
+    approved_tool_run_id: str
+    step_id: Literal["execute-approved-tool"] = "execute-approved-tool"
+    resolution: Literal["result_confirmed"] = "result_confirmed"
+    resume_required: Literal[True] = True
+    job: ChatJobResponse
+    warning: ToolApprovalResultReconciliationWarningModel
 
 
 class ChatJobTraceResponse(BaseModel):
