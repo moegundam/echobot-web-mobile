@@ -18,6 +18,7 @@
 | 部署 | [Docker](./deployment/docker.md) | 本機 image、GHCR production profile、volume 與安全預設 |
 | 整合 | [Open WebUI stable entry](./deployment/openwebui-stable-entry.md) | Narrow bridge 的固定入口與 smoke |
 | 整合 | [Native MCP PR3](./implementation/native-mcp-pr3-2026-08-03.md) | MCP profiles、discovery、allowlist、approval 與安全操作邊界 |
+| 記憶 | [Session Memory v2 PR5](./implementation/session-memory-v2-pr5-2026-08-03.md) | SQLite scoped memory、bulk lifecycle、Session/Character durable deletion journal、ReMe LRU、review、隔離、Privacy Mode 與 Console 操作 |
 | 安全 | [Session Privacy Mode PR4.1](./implementation/privacy-mode-pr4-1-2026-08-03.md) | Session LLM、工具、job、重試與核准續跑的 local-only policy |
 | 安全 | [Privacy enforcement PR4.2](./implementation/privacy-speech-mcp-gateway-pr4-2-2026-08-03.md) | 語音、排程、Gateway、Open WebUI 與 MCP maintenance 強制邊界 |
 | 安全 | [Secret references PR4.3](./implementation/secret-references-pr4-3-2026-08-03.md) | MCP secret reference 格式、OS keyring、container 邊界與 API 脫敏 |
@@ -75,6 +76,7 @@ This is the single entrypoint for public repository documentation. Choose docume
 | Deployment | [Docker](./deployment/docker.md) | Local image, GHCR production profile, volumes, and security defaults |
 | Integration | [Open WebUI stable entry](./deployment/openwebui-stable-entry.md) | Stable narrow-bridge entrypoint and smoke |
 | Integration | [Native MCP PR3](./implementation/native-mcp-pr3-2026-08-03.md) | MCP profiles, discovery, allowlisting, approval, and security boundaries |
+| Memory | [Session Memory v2 PR5](./implementation/session-memory-v2-pr5-2026-08-03.md) | SQLite scoped memory, bulk lifecycle, durable Session/Character deletion journals, ReMe LRU, review, isolation, Privacy Mode, and Console operations |
 | Security | [Session Privacy Mode PR4.1](./implementation/privacy-mode-pr4-1-2026-08-03.md) | Local-only policy for Session LLMs, tools, jobs, retries, and approval resume |
 | Security | [Privacy enforcement PR4.2](./implementation/privacy-speech-mcp-gateway-pr4-2-2026-08-03.md) | Runtime enforcement for speech, schedules, Gateway, Open WebUI, and MCP maintenance |
 | Security | [Secret references PR4.3](./implementation/secret-references-pr4-3-2026-08-03.md) | MCP secret-reference forms, OS keyring, container boundaries, and API redaction |

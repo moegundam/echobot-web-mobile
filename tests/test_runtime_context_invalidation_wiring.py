@@ -3,14 +3,16 @@ from __future__ import annotations
 import asyncio
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from echobot.app.services.character_profile_application import (
+    CharacterMutationRollbackError,
     CharacterProfileApplicationService,
 )
 from echobot.app.services.runtime_catalog_application import (
     RuntimeCatalogApplicationService,
 )
+from echobot.app.services.session_runtime_context import SessionRuntimeContextError
 from echobot.app.services.runtime_context_cache import get_runtime_context_cache
 from echobot.app.services.runtime_context_events import (
     notify_roles_runtime_context_changed,
@@ -47,6 +49,27 @@ class _OverrideService:
 
     def clear_profile_references(self, _profile_id, _field_names):
         return None
+
+
+def _character_settings_service():
+    return SimpleNamespace(
+        emotion_maps_for_role=Mock(return_value=[{"emotion": "happy"}]),
+        runtime_bindings_for_role=Mock(
+            return_value={"model_profile_id": "profile-a"},
+        ),
+        model_profile_id_for_role=Mock(return_value="profile-a"),
+        clear_model_profile_binding=Mock(),
+        clear_role=Mock(),
+        set_emotion_maps=Mock(),
+        set_runtime_bindings=Mock(),
+    )
+
+
+def _character_model_profile_service():
+    return SimpleNamespace(
+        clear_role_binding=Mock(return_value={"profiles": []}),
+        set_role_binding=Mock(),
+    )
 
 
 class _AsyncLock:
@@ -206,11 +229,16 @@ class RuntimeContextInvalidationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_session_configuration_publishes_after_releasing_mutation_lock(self):
         mutation_lock = _AsyncLock()
+
+        def require_role(_name):
+            self.assertTrue(mutation_lock.locked)
+            return SimpleNamespace(name="default")
+
         runtime = SimpleNamespace(
             session_binding_lock=mutation_lock,
             context=SimpleNamespace(
                 role_registry=SimpleNamespace(
-                    require=lambda _name: SimpleNamespace(name="default"),
+                    require=require_role,
                 ),
             ),
             session_service=SimpleNamespace(
@@ -238,6 +266,36 @@ class RuntimeContextInvalidationTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual("demo", result.name)
         notify.assert_awaited_once()
+
+    async def test_session_role_validation_runs_inside_binding_lock(self):
+        mutation_lock = _AsyncLock()
+
+        def require_role(_name):
+            self.assertTrue(mutation_lock.locked)
+            return SimpleNamespace(name="host")
+
+        runtime = SimpleNamespace(
+            session_binding_lock=mutation_lock,
+            context=SimpleNamespace(
+                role_registry=SimpleNamespace(require=require_role),
+            ),
+            session_service=SimpleNamespace(
+                session_lock=AsyncMock(return_value=_AsyncLock()),
+            ),
+        )
+        service = SessionApplicationService(runtime)
+        service._set_role_transaction = AsyncMock(  # type: ignore[method-assign]
+            return_value=SimpleNamespace(name="demo"),
+        )
+
+        with patch(
+            "echobot.app.services.session_application.notify_session_runtime_context_changed",
+            new=AsyncMock(),
+        ):
+            result = await service.set_role("demo", "host")
+
+        self.assertEqual("demo", result.name)
+        service._set_role_transaction.assert_awaited_once_with("demo", "host")
 
     async def test_override_and_catalog_mutations_use_targeted_and_global_notifiers(self):
         override_service = _OverrideService()
@@ -298,10 +356,132 @@ class RuntimeContextInvalidationTests(unittest.IsolatedAsyncioTestCase):
             reason="llm_catalog_updated",
         )
 
+    async def test_privacy_override_aborts_optional_memory_before_runtime_apply(self):
+        events: list[str] = []
+
+        class OrderedOverrideService(_OverrideService):
+            def set_override(self, session_name, payload):
+                events.append("persist-policy")
+                super().set_override(session_name, payload)
+
+        async def set_privacy_mode(_session_name: str, *, enabled: bool) -> None:
+            self.assertTrue(enabled)
+            events.append("abort-optional-memory")
+
+        async def apply_override(_runtime, _session_name: str) -> None:
+            events.append("apply-runtime")
+
+        override_service = OrderedOverrideService()
+        runtime = SimpleNamespace(
+            session_service=SimpleNamespace(
+                load_session=AsyncMock(return_value=SimpleNamespace(name="private")),
+            ),
+            session_runtime_override_service=override_service,
+            model_profile_service=object(),
+            context=SimpleNamespace(
+                role_registry=SimpleNamespace(require=lambda _name: None),
+                memory_support=SimpleNamespace(
+                    set_session_privacy_mode=set_privacy_mode,
+                ),
+            ),
+            stage_event_broker=StageEventBroker(),
+            user_id="operator-a",
+        )
+
+        with (
+            patch(
+                "echobot.app.services.runtime_catalog_application.ensure_runtime_services_ready",
+            ),
+            patch(
+                "echobot.app.services.runtime_catalog_application.runtime_profile_payload",
+                new=AsyncMock(return_value={"profiles": []}),
+            ),
+            patch(
+                "echobot.app.services.runtime_catalog_application.validate_runtime_profile_ids",
+            ),
+            patch(
+                "echobot.app.services.runtime_catalog_application.apply_runtime_override_if_current_session",
+                new=apply_override,
+            ),
+            patch(
+                "echobot.app.services.runtime_catalog_application.notify_session_runtime_context_changed",
+                new=AsyncMock(),
+            ),
+        ):
+            await RuntimeCatalogApplicationService(
+                runtime,
+            ).update_session_runtime_overrides(
+                "private",
+                {"privacy_mode": True},
+            )
+
+        self.assertEqual(
+            ["persist-policy", "abort-optional-memory", "apply-runtime"],
+            events,
+        )
+
+    async def test_privacy_abort_failure_keeps_durable_policy_and_blocks_apply(self):
+        override_service = _OverrideService()
+        memory_support = SimpleNamespace(
+            set_session_privacy_mode=AsyncMock(
+                side_effect=RuntimeError("provider detail must stay hidden"),
+            ),
+        )
+        runtime = SimpleNamespace(
+            session_service=SimpleNamespace(
+                load_session=AsyncMock(return_value=SimpleNamespace(name="private")),
+            ),
+            session_runtime_override_service=override_service,
+            model_profile_service=object(),
+            context=SimpleNamespace(
+                role_registry=SimpleNamespace(require=lambda _name: None),
+                memory_support=memory_support,
+            ),
+        )
+        apply_override = AsyncMock()
+
+        with (
+            patch(
+                "echobot.app.services.runtime_catalog_application.ensure_runtime_services_ready",
+            ),
+            patch(
+                "echobot.app.services.runtime_catalog_application.runtime_profile_payload",
+                new=AsyncMock(return_value={"profiles": []}),
+            ),
+            patch(
+                "echobot.app.services.runtime_catalog_application.validate_runtime_profile_ids",
+            ),
+            patch(
+                "echobot.app.services.runtime_catalog_application.apply_runtime_override_if_current_session",
+                new=apply_override,
+            ),
+        ):
+            with self.assertRaises(SessionRuntimeContextError) as raised:
+                await RuntimeCatalogApplicationService(
+                    runtime,
+                ).update_session_runtime_overrides(
+                    "private",
+                    {"privacy_mode": True},
+                )
+
+        self.assertEqual(503, raised.exception.status_code)
+        self.assertEqual(
+            "Unable to enforce Session privacy mode",
+            str(raised.exception),
+        )
+        self.assertEqual(
+            {"privacy_mode": True},
+            override_service.get_override("private"),
+        )
+        apply_override.assert_not_awaited()
+
     async def test_character_mutation_notifies_after_state_is_built(self):
         card = SimpleNamespace(name="host", prompt="prompt")
         runtime = SimpleNamespace(
-            role_service=SimpleNamespace(create_role=AsyncMock(return_value=card)),
+            role_service=SimpleNamespace(
+                get_role=AsyncMock(side_effect=ValueError("Role not found: host")),
+                create_role=AsyncMock(return_value=card),
+            ),
             character_profile_settings_service=SimpleNamespace(
                 set_emotion_maps=lambda *_args: None,
             ),
@@ -325,6 +505,289 @@ class RuntimeContextInvalidationTests(unittest.IsolatedAsyncioTestCase):
             {"host"},
             reason="character_runtime_binding_created",
         )
+
+    async def test_character_rename_rolls_back_when_memory_move_fails(self):
+        old_card = SimpleNamespace(name="old-host", prompt="original prompt")
+        renamed_card = SimpleNamespace(name="new-host", prompt="original prompt")
+
+        async def get_role(role_name):
+            if role_name == "old-host":
+                return old_card
+            raise ValueError(f"Role not found: {role_name}")
+
+        role_service = SimpleNamespace(
+            get_role=AsyncMock(side_effect=get_role),
+            update_role=AsyncMock(return_value=old_card),
+            rename_role=AsyncMock(side_effect=[renamed_card, old_card]),
+        )
+        memory_support = SimpleNamespace(
+            rename_character=AsyncMock(side_effect=RuntimeError("memory move failed")),
+        )
+        runtime = SimpleNamespace(
+            role_service=role_service,
+            character_profile_settings_service=SimpleNamespace(
+                emotion_maps_for_role=lambda _name: [],
+                runtime_bindings_for_role=lambda _name: {},
+                model_profile_id_for_role=lambda _name: "",
+                clear_role=Mock(),
+                set_emotion_maps=Mock(),
+                set_runtime_bindings=Mock(),
+            ),
+            model_profile_service=SimpleNamespace(
+                clear_role_binding=Mock(),
+                set_role_binding=Mock(),
+            ),
+            context=SimpleNamespace(
+                owner_user_id="owner-a",
+                memory_support=memory_support,
+            ),
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "memory move failed"):
+            await CharacterProfileApplicationService(runtime).update(
+                "old-host",
+                {"name": "new-host"},
+            )
+
+        self.assertEqual(2, role_service.rename_role.await_count)
+        first_rename, rollback_rename = role_service.rename_role.await_args_list
+        self.assertEqual(("old-host", "new-host"), first_rename.args)
+        self.assertEqual(("new-host", "old-host"), rollback_rename.args)
+        self.assertEqual("original prompt", rollback_rename.kwargs["prompt"])
+        memory_support.rename_character.assert_awaited_once()
+
+    async def test_character_rename_restores_all_scopes_when_settings_move_fails(self):
+        old_card = SimpleNamespace(name="old-host", prompt="original prompt")
+        renamed_card = SimpleNamespace(name="new-host", prompt="original prompt")
+
+        async def get_role(role_name):
+            if role_name == "old-host":
+                return old_card
+            raise ValueError(f"Role not found: {role_name}")
+
+        role_service = SimpleNamespace(
+            get_role=AsyncMock(side_effect=get_role),
+            update_role=AsyncMock(return_value=old_card),
+            rename_role=AsyncMock(side_effect=[renamed_card, old_card]),
+        )
+        memory_support = SimpleNamespace(rename_character=AsyncMock(return_value=1))
+        settings = SimpleNamespace(
+            emotion_maps_for_role=lambda _name: [{"emotion": "joy"}],
+            runtime_bindings_for_role=lambda _name: {"model_profile_id": "profile-a"},
+            model_profile_id_for_role=lambda _name: "profile-a",
+            clear_role=Mock(),
+            set_emotion_maps=Mock(),
+            set_runtime_bindings=Mock(),
+            set_model_profile_binding=Mock(),
+        )
+        profiles = SimpleNamespace(
+            clear_role_binding=Mock(),
+            set_role_binding=Mock(),
+        )
+        runtime = SimpleNamespace(
+            role_service=role_service,
+            character_profile_settings_service=settings,
+            model_profile_service=profiles,
+            context=SimpleNamespace(
+                owner_user_id="owner-a",
+                memory_support=memory_support,
+            ),
+        )
+        service = CharacterProfileApplicationService(runtime)
+        service._migrate_character_settings = AsyncMock(
+            side_effect=RuntimeError("settings move failed"),
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "settings move failed"):
+            await service.update("old-host", {"name": "new-host"})
+
+        self.assertEqual(2, role_service.rename_role.await_count)
+        self.assertEqual(2, memory_support.rename_character.await_count)
+        rollback_memory = memory_support.rename_character.await_args_list[1]
+        self.assertEqual(("new-host", "old-host"), rollback_memory.args)
+        settings.clear_role.assert_any_call("new-host")
+        settings.clear_role.assert_any_call("old-host")
+        settings.set_emotion_maps.assert_called_once_with(
+            "old-host",
+            [{"emotion": "joy"}],
+        )
+        settings.set_runtime_bindings.assert_called_once_with(
+            "old-host",
+            {"model_profile_id": "profile-a"},
+        )
+        profiles.set_role_binding.assert_called_once_with("old-host", "profile-a")
+
+    async def test_character_delete_cleans_memory_before_deleting_role(self):
+        card = SimpleNamespace(name="host", prompt="prompt")
+        receipt = object()
+        memory_support = SimpleNamespace(
+            delete_character_with_receipt=AsyncMock(return_value=receipt),
+            restore_character_delete=AsyncMock(),
+        )
+        role_service = SimpleNamespace(
+            get_role=AsyncMock(return_value=card),
+            delete_role=AsyncMock(return_value="host"),
+        )
+        runtime = SimpleNamespace(
+            role_service=role_service,
+            context=SimpleNamespace(
+                owner_user_id="owner-a",
+                memory_support=memory_support,
+            ),
+            character_profile_settings_service=_character_settings_service(),
+            model_profile_service=_character_model_profile_service(),
+        )
+        service = CharacterProfileApplicationService(runtime)
+        service._clear_model_profile_binding = AsyncMock(return_value={"profiles": []})
+
+        with patch(
+            "echobot.app.services.character_profile_application.notify_all_runtime_contexts_changed",
+            new=AsyncMock(),
+        ):
+            deleted = await service.delete("host")
+
+        self.assertEqual("host", deleted)
+        memory_support.delete_character_with_receipt.assert_awaited_once_with(
+            "host",
+            actor_user_id="owner-a",
+            reason="character deleted",
+        )
+        memory_support.restore_character_delete.assert_not_awaited()
+        role_service.delete_role.assert_awaited_once_with("host")
+
+    async def test_character_delete_cleanup_failure_preserves_role(self):
+        card = SimpleNamespace(name="host", prompt="prompt")
+        memory_support = SimpleNamespace(
+            delete_character_with_receipt=AsyncMock(
+                side_effect=RuntimeError("memory cleanup failed")
+            ),
+            restore_character_delete=AsyncMock(),
+        )
+        role_service = SimpleNamespace(
+            get_role=AsyncMock(return_value=card),
+            delete_role=AsyncMock(return_value="host"),
+        )
+        runtime = SimpleNamespace(
+            role_service=role_service,
+            context=SimpleNamespace(
+                owner_user_id="owner-a",
+                memory_support=memory_support,
+            ),
+            character_profile_settings_service=_character_settings_service(),
+            model_profile_service=_character_model_profile_service(),
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "memory cleanup failed"):
+            await CharacterProfileApplicationService(runtime).delete("host")
+
+        role_service.delete_role.assert_not_awaited()
+        memory_support.restore_character_delete.assert_not_awaited()
+
+    async def test_character_delete_role_failure_restores_character_memory(self):
+        card = SimpleNamespace(name="host", prompt="prompt")
+        receipt = object()
+        memory_support = SimpleNamespace(
+            delete_character_with_receipt=AsyncMock(return_value=receipt),
+            restore_character_delete=AsyncMock(return_value=1),
+        )
+        role_service = SimpleNamespace(
+            get_role=AsyncMock(return_value=card),
+            delete_role=AsyncMock(side_effect=RuntimeError("session reset failed")),
+        )
+        runtime = SimpleNamespace(
+            role_service=role_service,
+            context=SimpleNamespace(
+                owner_user_id="owner-a",
+                memory_support=memory_support,
+            ),
+            character_profile_settings_service=_character_settings_service(),
+            model_profile_service=_character_model_profile_service(),
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "session reset failed"):
+            await CharacterProfileApplicationService(runtime).delete("host")
+
+        memory_support.restore_character_delete.assert_awaited_once_with(
+            receipt,
+            actor_user_id="owner-a",
+            reason="character deletion rolled back",
+        )
+
+    async def test_character_delete_reports_incomplete_memory_rollback(self):
+        card = SimpleNamespace(name="host", prompt="prompt")
+        original_error = RuntimeError("session reset failed")
+        memory_support = SimpleNamespace(
+            delete_character_with_receipt=AsyncMock(return_value=object()),
+            restore_character_delete=AsyncMock(
+                side_effect=OSError("memory restore failed")
+            ),
+        )
+        runtime = SimpleNamespace(
+            role_service=SimpleNamespace(
+                get_role=AsyncMock(return_value=card),
+                delete_role=AsyncMock(side_effect=original_error),
+            ),
+            context=SimpleNamespace(
+                owner_user_id="owner-a",
+                memory_support=memory_support,
+            ),
+            character_profile_settings_service=_character_settings_service(),
+            model_profile_service=_character_model_profile_service(),
+        )
+
+        with self.assertRaises(CharacterMutationRollbackError) as captured:
+            await CharacterProfileApplicationService(runtime).delete("host")
+
+        self.assertIs(original_error, captured.exception.original_error)
+        self.assertIsInstance(captured.exception.rollback_error, ExceptionGroup)
+        self.assertIn(
+            memory_support.restore_character_delete.side_effect,
+            captured.exception.rollback_error.exceptions,
+        )
+
+    async def test_character_delete_finishes_transaction_before_reporting_cancellation(self):
+        card = SimpleNamespace(name="host", prompt="prompt")
+        cleanup_started = asyncio.Event()
+        release_cleanup = asyncio.Event()
+
+        async def delete_memory(*_args, **_kwargs):
+            cleanup_started.set()
+            await release_cleanup.wait()
+            return object()
+
+        memory_support = SimpleNamespace(
+            delete_character_with_receipt=AsyncMock(side_effect=delete_memory),
+            restore_character_delete=AsyncMock(),
+        )
+        role_service = SimpleNamespace(
+            get_role=AsyncMock(return_value=card),
+            delete_role=AsyncMock(return_value="host"),
+        )
+        runtime = SimpleNamespace(
+            role_service=role_service,
+            context=SimpleNamespace(
+                owner_user_id="owner-a",
+                memory_support=memory_support,
+            ),
+            character_profile_settings_service=_character_settings_service(),
+            model_profile_service=_character_model_profile_service(),
+        )
+
+        with patch(
+            "echobot.app.services.character_profile_application.notify_all_runtime_contexts_changed",
+            new=AsyncMock(),
+        ):
+            delete_task = asyncio.create_task(
+                CharacterProfileApplicationService(runtime).delete("host"),
+            )
+            await cleanup_started.wait()
+            delete_task.cancel()
+            release_cleanup.set()
+            with self.assertRaises(asyncio.CancelledError):
+                await delete_task
+
+        role_service.delete_role.assert_awaited_once_with("host")
+        memory_support.restore_character_delete.assert_not_awaited()
 
 
 if __name__ == "__main__":

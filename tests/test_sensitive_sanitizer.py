@@ -197,6 +197,99 @@ class SensitiveSanitizerTests(unittest.TestCase):
 
         self.assertEqual(text, sanitized)
 
+    def test_redacts_inline_secret_assignments_and_url_query_values(self) -> None:
+        samples = (
+            ("api_key=assignment-canary", "assignment-canary"),
+            ("password: 'quoted-canary'", "quoted-canary"),
+            (
+                "password=\"multiline\nquoted-canary\"",
+                "multiline\nquoted-canary",
+            ),
+            (
+                r'password="abc\"def"',
+                r'abc\"def',
+            ),
+            (
+                'api_key="unterminated-secret',
+                "unterminated-secret",
+            ),
+            (
+                "https://alice:basic-auth-canary@example.invalid/callback",
+                "basic-auth-canary",
+            ),
+            (
+                "https://alice:p%40ss%3Aword@auth.example.invalid/callback",
+                "p%40ss%3Aword",
+            ),
+            (
+                "https://alice%3Ap%40ssword@auth.example.invalid/callback",
+                "p%40ssword",
+            ),
+            (
+                "https://alice:raw@at@auth.example.invalid/callback",
+                "raw@at",
+            ),
+            (
+                "redis://:password-only-canary@cache.example.invalid/0",
+                "password-only-canary",
+            ),
+            (
+                "redis://%3Aencoded-password-only-canary@cache.example.invalid/0",
+                "encoded-password-only-canary",
+            ),
+            (
+                "https://example.invalid/callback?token=query-canary&mode=test",
+                "query-canary",
+            ),
+            ('{"client_secret":"json-canary","safe":"visible"}', "json-canary"),
+        )
+
+        for text, secret_fragment in samples:
+            with self.subTest(text=text):
+                sanitized = sanitize_for_persistence(text)
+                self.assertNotIn(secret_fragment, sanitized)
+                self.assertIn(REDACTED_TEXT, sanitized)
+
+    def test_scanner_preserves_safe_boundaries_while_redacting_values(self) -> None:
+        self.assertEqual(
+            'password="[REDACTED]" trailing text',
+            sanitize_for_persistence(r'password="abc\"def" trailing text'),
+        )
+        self.assertEqual(
+            'api_key="[REDACTED]',
+            sanitize_for_persistence('api_key="unterminated-secret'),
+        )
+        self.assertEqual(
+            "https://alice:[REDACTED]@auth.example.invalid/callback",
+            sanitize_for_persistence(
+                "https://alice:raw@at@auth.example.invalid/callback"
+            ),
+        )
+        self.assertEqual(
+            "https://alice:[REDACTED]@auth.example.invalid/callback",
+            sanitize_for_persistence(
+                "https://alice:p%40ss%3Aword@auth.example.invalid/callback"
+            ),
+        )
+        self.assertEqual(
+            "https://alice%3A[REDACTED]@auth.example.invalid/callback",
+            sanitize_for_persistence(
+                "https://alice%3Ap%40ssword@auth.example.invalid/callback"
+            ),
+        )
+        self.assertEqual(
+            "redis://:[REDACTED]@cache.example.invalid/0",
+            sanitize_for_persistence(
+                "redis://:password-only-canary@cache.example.invalid/0"
+            ),
+        )
+        self.assertEqual(
+            "redis://%3A[REDACTED]@cache.example.invalid/0",
+            sanitize_for_persistence(
+                "redis://%3Aencoded-password-only-canary@cache.example.invalid/0"
+            ),
+        )
+
     def test_avoids_repr_for_arbitrary_objects(self) -> None:
         payload = {"error": ExplosiveRepr()}
 

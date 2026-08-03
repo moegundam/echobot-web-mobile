@@ -28,6 +28,7 @@ from ..runtime.bootstrap import RuntimeContext, RuntimeOptions, build_runtime_co
 from ..tts import TTSService, build_default_tts_service
 from .services.chat import ChatService
 from .services.channel_runtime_manager import ChannelRuntimeManager
+from .services.character_profile_application import CharacterProfileApplicationService
 from .services.character_profiles import CharacterProfileSettingsService
 from .services.channels import ChannelService
 from .services.live2d_models import Live2DModelService
@@ -110,7 +111,7 @@ class AppRuntime:
         self.channel_service: ChannelService | None = None
         self.stage_event_broker = create_stage_event_broker()
         self.stage_event_publisher = StageEventPublisher(self.stage_event_broker)
-        self.session_binding_lock = asyncio.Lock()
+        self.session_binding_lock = AsyncReentrantLock()
         self.session_runtime_override_service = SessionRuntimeOverrideService()
         self.web_console_service: WebConsoleService | None = None
         self.runtime_profile_applier: RuntimeProfileApplier | None = None
@@ -156,8 +157,12 @@ class AppRuntime:
 
     async def _start_resources(self) -> None:
 
-        self.context = self._context_builder(self.runtime_options)
-        self.session_runtime_override_service = SessionRuntimeOverrideService(
+        self.context = await asyncio.to_thread(
+            self._context_builder,
+            self.runtime_options,
+        )
+        self.session_runtime_override_service = await asyncio.to_thread(
+            SessionRuntimeOverrideService,
             policy_path=(
                 _context_storage_root(self.context)
                 / "session_runtime"
@@ -174,7 +179,8 @@ class AppRuntime:
         await self.channel_runtime_manager.start()
         self.asr_service = self._asr_service_builder(self.context.workspace)
         self.tts_service = self._tts_service_builder(self.context.workspace)
-        composition = build_runtime_composition(
+        composition = await asyncio.to_thread(
+            build_runtime_composition,
             context=self.context,
             storage_root=_context_storage_root(self.context),
             tts_service=self.tts_service,
@@ -182,9 +188,15 @@ class AppRuntime:
             channel_config_path=self.channel_config_path,
             get_channel_status=self.channel_status,
             reload_channels=self.reload_channels,
-            session_cleanup=self.session_runtime_override_service.clear_override,
+            session_cleanup=self._clear_session_runtime_state,
+            session_finalizer=self._finalize_session_runtime_state,
+            session_binding_lock=self.session_binding_lock,
         )
         composition.install_on(self)
+        await self.session_service.reconcile_pending_deletions()
+        character_application = CharacterProfileApplicationService(self)
+        await character_application.reconcile_pending_mutations()
+        await character_application.reconcile_pending_deletions()
         self.gateway = GatewayRuntime(
             self.context,
             self.bus,
@@ -203,6 +215,7 @@ class AppRuntime:
                 role_name,
             )
         )
+
         await composition.initialize_speech()
         await self.apply_active_model_profile()
 
@@ -211,6 +224,27 @@ class AppRuntime:
             name="echobot_gateway_runtime",
         )
         self._started = True
+
+    async def _clear_session_runtime_state(self, session_name: str) -> None:
+        if self.context is None or self.context.memory_support is None:
+            return
+        await self.context.memory_support.delete_session(
+            session_name,
+            actor_user_id=self.context.owner_user_id,
+            reason="session deleted",
+        )
+
+    async def _finalize_session_runtime_state(self, session_name: str) -> None:
+        await asyncio.to_thread(
+            self.session_runtime_override_service.clear_override,
+            session_name,
+        )
+        if self.context is None or self.context.memory_support is None:
+            return
+        await self.context.memory_support.set_session_privacy_mode(
+            session_name,
+            enabled=False,
+        )
 
     async def resolve_scheduled_turn_runtime(self, session_name: str):
         return await resolve_scheduled_turn_runtime(self, session_name)

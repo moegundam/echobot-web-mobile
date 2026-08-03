@@ -15,9 +15,9 @@
 
 ## 本 fork 改了多少
 
-以目前可驗證的頁面、API、測試、文件與 smoke script 來計算，本 fork 相對原始 EchoBot 已新增或重構 **12 個功能群組**，並修正/收斂 **9 類公開前會影響使用與安全的問題**。這裡用的是「功能群組」計算，不是 commit 數、逐行 diff 或單一按鈕數量。
+以目前可驗證的頁面、API、測試、文件與 smoke script 來計算，本 fork 相對原始 EchoBot 已新增或重構 **13 個功能群組**，並修正/收斂 **9 類公開前會影響使用與安全的問題**。這裡用的是「功能群組」計算，不是 commit 數、逐行 diff 或單一按鈕數量。
 
-### 新增或重構的 12 個功能群組
+### 新增或重構的 13 個功能群組
 
 | # | 功能群組 | 說明 |
 |---:|---|---|
@@ -33,6 +33,7 @@
 | 10 | Runtime profiles | LLM、Voice、Live2D 分頁管理，角色可綁定完整互動配置並匯入/匯出 package |
 | 11 | Channel gateways | Telegram/Discord 設定、smoke、stage target projection 與 deterministic `/ping` 驗證入口 |
 | 12 | Open WebUI / 部署 / CI | Narrow OpenAPI bridge、Docker package、deployment readiness、public safety scan、browser smoke、CI 驗證 |
+| 13 | Session Memory v2 | SQLite user/session/character scope、bulk lifecycle、Session/Character durable deletion journal、ReMe LRU、provenance、TTL、review、audit 與 Privacy Mode 隔離 |
 
 ### 修正/收斂的 9 類問題
 
@@ -199,7 +200,20 @@ python -m echobot app --host 127.0.0.1 --port 8001
 - 匯入時可指定新角色名稱，也可選擇覆蓋既有角色。
 - v1 使用 JSON package，不打包 Live2D asset 檔案；模型 API key 仍需在 `/admin/models` 補填。
 
-### 10. Channels 管理頁
+### 10. Session Memory v2
+
+Session Memory v2 是 local-first、以 Session 為核心的記憶層：
+
+- SQLite 是 `user`、`session`、`character` 三種 scope 的權威資料源；review、expiry、revision、provenance 與 audit 都是明確狀態。
+- Session 刪除使用四階段 durable journal 與 fail-closed tombstone；啟動時會 reconciliation 未完成清理，損壞或 pending 狀態會阻止同名 Session 重新建立。
+- Character 刪除使用 `role_deleted -> memory_deleted -> settings_deleted` durable journal。Role 先移除並重設引用它的 Session；中途失敗時同名 Character 保持封鎖，下一次啟動會先完成記憶與設定清理。
+- ReMe 是可選且非權威的支援。ReMe scope 使用 LRU，預設上限 8，可用 `ECHOBOT_MEMORY_REME_MAX_SCOPES` 設為 1–64；只提供壓縮摘要，原始 history 永遠保留作為 fallback。
+- `ECHOBOT_MEMORY_RETENTION_DAYS` 預設 90，用於實體清理已過期或已刪除的記憶；只有被實體清理之記憶的 audit 會在同一 transaction 刪除，仍有效記憶的 audit 軌跡會保留。
+- scope 改名、刪除、還原與相關 audit 寫入使用 bulk SQLite 操作，降低逐筆處理成本。
+- 持久化的 provider 與 secret-like 值會經過有界 sanitizer；API key、bot token、credentials、URL userinfo、escaped assignment 與 private key 會遮罩，核准的 secret reference 可保留。
+- 記憶是未受信任的歷史資料。資料信封、policy 與權限邊界可降低 prompt injection 風險；記憶不會授予工具、核准或 Privacy Mode 變更，系統也不宣稱模型永遠不會執行嵌入記憶的要求。
+
+### 11. Channels 管理頁
 
 `/admin/channels` 已從只讀規劃頁升級為通訊平台設定入口：
 
@@ -214,8 +228,9 @@ python -m echobot app --host 127.0.0.1 --port 8001
 - 正式通訊 gateway 可設定 `mirror_to_stage` 與 `stage_session_name`；Telegram 曾有維護者環境 inbound/Stage 歷史 smoke，但每次部署仍需重新執行外部 E2E 才能宣稱通過。
 - Discord webhook bridge 可接收受 secret 保護的 inbound request，原生 Discord bot events adapter 也已完成；Discord 曾有維護者環境歷史 smoke，但正式環境仍需 repo 外 bot token、Message Content Intent 與本次部署的 fresh E2E。
 - 通訊 gateway 內建 `/ping <text>` / `/smoke <text>` deterministic smoke command，避免平台 E2E 測試依賴 LLM 是否剛好遵守「精確回覆」提示。
+- 外部使用者的 runtime owner id 會加上平台前綴（例如 `telegram:123`、`discord:123`），相同數字 ID 不會跨平台共用 Session、記憶或附件。
 
-### 11. 部署與架構文件
+### 12. 部署與架構文件
 
 新增專案規劃、網站結構與參考文件：
 

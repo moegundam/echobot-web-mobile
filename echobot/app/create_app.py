@@ -33,6 +33,7 @@ from .routers import (
     deployment,
     health,
     heartbeat,
+    memory_entries,
     mcp_servers,
     model_profiles,
     openwebui,
@@ -180,6 +181,7 @@ def create_app(
     app.include_router(character_profiles.router, prefix="/api")
     app.include_router(cron.router, prefix="/api")
     app.include_router(heartbeat.router, prefix="/api")
+    app.include_router(memory_entries.router, prefix="/api")
     app.include_router(mcp_servers.router, prefix="/api")
     app.include_router(roles.router, prefix="/api")
     app.include_router(model_profiles.router, prefix="/api")

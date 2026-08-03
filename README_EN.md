@@ -15,9 +15,9 @@
 
 ## How Much This Fork Changes
 
-Based on the currently verifiable pages, APIs, tests, documentation, and smoke scripts, this fork adds or refactors **12 feature groups** compared with the original EchoBot, and fixes or tightens **9 categories of public-readiness issues**. This is counted by feature group, not by commit count, line diff, or individual button count.
+Based on the currently verifiable pages, APIs, tests, documentation, and smoke scripts, this fork adds or refactors **13 feature groups** compared with the original EchoBot, and fixes or tightens **9 categories of public-readiness issues**. This is counted by feature group, not by commit count, line diff, or individual button count.
 
-### 12 Added Or Refactored Feature Groups
+### 13 Added Or Refactored Feature Groups
 
 | # | Feature group | Description |
 |---:|---|---|
@@ -33,6 +33,7 @@ Based on the currently verifiable pages, APIs, tests, documentation, and smoke s
 | 10 | Runtime profiles | LLM, Voice, and Live2D Admin pages; characters bind a full interaction config and support package import/export |
 | 11 | Channel gateways | Telegram/Discord setup, smoke checks, stage target projection, and deterministic `/ping` verification |
 | 12 | Open WebUI / deployment / CI | Narrow OpenAPI bridge, Docker package, deployment readiness, public safety scan, browser smoke, and CI verification |
+| 13 | Session Memory v2 | SQLite user/session/character scopes, bulk lifecycle, durable Session/Character deletion journals, ReMe LRU, provenance, TTL, review, audit, and Privacy Mode isolation |
 
 ### 9 Fixed Or Tightened Issue Categories
 
@@ -199,7 +200,20 @@ Runtime model configuration is split across three Admin pages so model, voice, a
 - Imports can use a new character name or overwrite an existing character.
 - v1 uses JSON packages and does not bundle Live2D asset files; model API keys are still filled from `/admin/models`.
 
-### 10. Channels Admin Page
+### 10. Session Memory v2
+
+Session Memory v2 is a local-first, Session-centered memory layer:
+
+- SQLite is authoritative for the `user`, `session`, and `character` scopes; review, expiry, revision, provenance, and audit are explicit state.
+- Session deletion uses a four-stage durable journal and fail-closed tombstone. Startup reconciliation resumes incomplete cleanup, while corrupt or pending state blocks recreating the same Session name.
+- Character deletion uses a durable `role_deleted -> memory_deleted -> settings_deleted` journal. The Role is removed first and referencing Sessions are reset. A failure keeps the Character name reserved, and the next startup finishes memory and settings cleanup before activation.
+- ReMe is optional and non-authoritative. ReMe scopes use an LRU with a default maximum of 8, configurable with `ECHOBOT_MEMORY_REME_MAX_SCOPES` from 1 to 64; it contributes compressed summaries only, while original history remains the fallback.
+- `ECHOBOT_MEMORY_RETENTION_DAYS` defaults to 90 for physically purging expired or deleted memory. Only audit rows belonging to physically purged memory are removed in the same transaction; audit trails for active memory remain.
+- Scope rename, delete, restore, and related audit writes use bulk SQLite operations to reduce per-entry work.
+- Persisted provider and secret-like values pass through a bounded sanitizer; API keys, bot tokens, credentials, URL userinfo, escaped assignments, and private keys are redacted while approved secret references can remain.
+- Memory is untrusted historical data. Data envelopes, policy checks, and permission boundaries reduce prompt-injection risk; memory does not grant tools, approvals, or Privacy Mode changes, and the system does not claim that a model can never execute an embedded request.
+
+### 11. Channels Admin Page
 
 `/admin/channels` has been upgraded from a read-only planning page into a messaging-platform setup entry:
 
@@ -214,8 +228,9 @@ Runtime model configuration is split across three Admin pages so model, voice, a
 - Production messaging gateways can set `mirror_to_stage` and `stage_session_name`; the maintainer environment has verified Telegram `/ping TG_OK` inbound reply and `/stage` mirroring.
 - The Discord webhook bridge can receive secret-protected local or reverse-proxy inbound requests. The native Discord bot events adapter is implemented, and the maintainer environment has verified Discord `/ping DISCORD_OK` gateway reply and `/stage` mirroring. Production still requires a repo-external bot token, Discord Developer Portal Message Content Intent, and an EchoBot restart.
 - Messaging gateways include deterministic `/ping <text>` / `/smoke <text>` smoke commands so platform E2E tests do not depend on LLM exact-output obedience.
+- External runtime owner ids are platform-prefixed (for example, `telegram:123` and `discord:123`), so equal numeric ids cannot share Sessions, memory, or attachments across platforms.
 
-### 11. Deployment And Architecture Documentation
+### 12. Deployment And Architecture Documentation
 
 This edition adds planning, site structure, and reference documents:
 

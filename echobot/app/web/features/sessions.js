@@ -57,6 +57,7 @@ export function createSessionsModule(deps) {
         },
         markApplied() {},
         markRuntimeDirty() {},
+        afterSessionChange() {},
     };
     let sessionRequestToken = 0;
 
@@ -291,6 +292,7 @@ export function createSessionsModule(deps) {
         window.localStorage.setItem("echobot.web.session", sessionName);
         sidebar.syncRouteModeSelect();
         renderSessionSettings();
+        runtimeHooks.afterSessionChange(sessionName);
 
         renderSessionHistory(nextHistory, {
             addMessage: addMessage,

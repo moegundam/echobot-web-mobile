@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 
 
 DEFAULT_PAGES = [
@@ -66,6 +67,17 @@ def main() -> int:
         help="Viewport in WIDTHxHEIGHT form. Can be passed multiple times.",
     )
     parser.add_argument("--headed", action="store_true")
+    parser.add_argument(
+        "--browser-executable",
+        default=None,
+        help="Optional Chromium-compatible browser executable path.",
+    )
+    parser.add_argument(
+        "--screenshot-dir",
+        type=Path,
+        default=None,
+        help="Optional directory for viewport screenshots.",
+    )
     args = parser.parse_args()
 
     try:
@@ -83,8 +95,13 @@ def main() -> int:
     failures: list[str] = []
 
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=not args.headed)
+        launch_options = {"headless": not args.headed}
+        if args.browser_executable:
+            launch_options["executable_path"] = args.browser_executable
+        browser = playwright.chromium.launch(**launch_options)
         try:
+            if args.screenshot_dir is not None:
+                args.screenshot_dir.mkdir(parents=True, exist_ok=True)
             for viewport in viewports:
                 context = browser.new_context(
                     viewport={"width": viewport.width, "height": viewport.height},
@@ -98,6 +115,7 @@ def main() -> int:
                                 base_url=args.base_url.rstrip("/"),
                                 page_path=page_path,
                                 viewport=viewport,
+                                screenshot_dir=args.screenshot_dir,
                             )
                         )
                 finally:
@@ -115,7 +133,14 @@ def main() -> int:
     return 0
 
 
-def _check_page(context, *, base_url: str, page_path: str, viewport: Viewport) -> list[str]:
+def _check_page(
+    context,
+    *,
+    base_url: str,
+    page_path: str,
+    viewport: Viewport,
+    screenshot_dir: Path | None,
+) -> list[str]:
     failures: list[str] = []
     page = context.new_page()
     console_errors: list[str] = []
@@ -135,6 +160,16 @@ def _check_page(context, *, base_url: str, page_path: str, viewport: Viewport) -
             failures.append(f"{viewport.label} {page_path}: HTTP {status}")
             return failures
         page.wait_for_selector("body", timeout=5000)
+        if page_path.startswith("/stage"):
+            page.wait_for_function(
+                """() => {
+                    const host = document.getElementById('stage-canvas-host');
+                    return host && ['ready', 'fallback'].includes(host.dataset.live2d);
+                }""",
+                timeout=10000,
+            )
+            # Let the first rendered frame settle before visual evidence is saved.
+            page.wait_for_timeout(250)
         body_text = page.locator("body").inner_text(timeout=5000).strip()
         if not body_text:
             failures.append(f"{viewport.label} {page_path}: empty body text")
@@ -159,6 +194,18 @@ def _check_page(context, *, base_url: str, page_path: str, viewport: Viewport) -
         for console_error in console_errors:
             failures.append(
                 f"{viewport.label} {page_path}: console error: {console_error}"
+            )
+        if screenshot_dir is not None:
+            page_slug = (
+                page_path.strip("/")
+                .replace("/", "-")
+                .replace("?", "-")
+                .replace("=", "-")
+                or "home"
+            )
+            page.screenshot(
+                path=screenshot_dir / f"{page_slug}-{viewport.label}.png",
+                full_page=False,
             )
     except Exception as exc:
         failures.append(f"{viewport.label} {page_path}: {exc}")

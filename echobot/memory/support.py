@@ -7,7 +7,6 @@ from typing import Any
 from ..models import LLMMessage, is_message_content_empty
 from .console import _configure_reme_internal_console_output
 from .conversion import (
-    _agentscope_messages_to_llm,
     _llm_messages_to_agentscope,
     _tool_response_to_text,
     _try_parse_json,
@@ -23,7 +22,8 @@ class ReMeLightSupport:
 
         self.settings = settings
         self._reme: ReMeLight | None = None
-        self._start_lock = asyncio.Lock()
+        self._state_lock = asyncio.Lock()
+        self._disabled = False
         _configure_reme_internal_console_output(self.settings.console_output_enabled)
 
     @property
@@ -35,10 +35,9 @@ class ReMeLightSupport:
         return ReMeLight is not None
 
     async def ensure_started(self) -> None:
-        if self._reme is not None:
-            return
-
-        async with self._start_lock:
+        async with self._state_lock:
+            if self._disabled:
+                raise RuntimeError("ReMeLight support is disabled")
             if self._reme is not None:
                 return
 
@@ -57,22 +56,57 @@ class ReMeLightSupport:
                 vector_weight=self.settings.vector_weight,
                 candidate_multiplier=self.settings.candidate_multiplier,
             )
-            await reme.start()
-            await asyncio.to_thread(self._ensure_memory_files)
+            try:
+                await reme.start()
+                await asyncio.to_thread(self._ensure_memory_files)
+            except BaseException:
+                # ``reme`` is intentionally not published until setup is complete.
+                # Clean it up before propagating failure or cancellation so a started
+                # delegate can never be left live but untracked.
+                await self._close_unpublished_reme(reme)
+                raise
             self._reme = reme
 
+    @staticmethod
+    async def _close_unpublished_reme(reme: ReMeLight) -> None:
+        """Close a started but unpublished delegate without losing cleanup to cancellation."""
+        close_task = asyncio.create_task(reme.close())
+        cancellation_requested = False
+        while not close_task.done():
+            try:
+                await asyncio.shield(close_task)
+            except asyncio.CancelledError:
+                cancellation_requested = True
+
+        # Propagate a close failure for ordinary setup failures. A cancellation
+        # remains cancellation after the delegate has been safely closed.
+        close_task.result()
+        if cancellation_requested:
+            raise asyncio.CancelledError
+
     async def close(self) -> str:
-        if self._reme is None:
+        async with self._state_lock:
+            reme = self._reme
+            self._reme = None
+        if reme is None:
             return ""
 
         summary_task_status = ""
         try:
-            summary_task_status = await self._reme.await_summary_tasks()
+            summary_task_status = await reme.await_summary_tasks()
         finally:
-            await self._reme.close()
-            self._reme = None
+            await reme.close()
 
         return summary_task_status
+
+    async def abort(self) -> None:
+        """Permanently disable this delegate instance after a privacy transition."""
+        async with self._state_lock:
+            self._disabled = True
+            reme = self._reme
+            self._reme = None
+        if reme is not None:
+            await reme.close()
 
     async def compact_history(
         self,
@@ -95,7 +129,7 @@ class ReMeLightSupport:
             agent_messages,
             keep_recent_messages=self.settings.tool_result_compact_keep_n,
         )
-        processed_messages, next_summary = await reme.pre_reasoning_hook(
+        _, next_summary = await reme.pre_reasoning_hook(
             messages=agent_messages,
             system_prompt=system_prompt,
             compressed_summary=compressed_summary,
@@ -106,7 +140,9 @@ class ReMeLightSupport:
             enable_tool_result_compact=False,
         )
         return MemoryPreparationResult(
-            messages=_agentscope_messages_to_llm(processed_messages),
+            # SQLite review/audit remains the only durable message source. ReMe may
+            # provide a best-effort summary, never a replacement transcript.
+            messages=list(messages),
             compressed_summary=next_summary,
         )
 

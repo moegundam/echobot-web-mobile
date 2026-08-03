@@ -17,6 +17,8 @@ from ..models import (
     ToolCall,
     message_content_to_text,
 )
+from ..memory import MemoryScopeContext, bind_memory_scope
+from ..naming import normalize_name_token
 from ..skill_support import SkillRegistry
 from ..tools import (
     ApprovalRequest,
@@ -179,30 +181,36 @@ class SessionAgentRunner:
                         system_prompt=self._agent.system_prompt,
                         memory_support=self._agent.memory_support,
                     )
-                result = await run_agent_turn(
-                    turn_agent,
-                    prompt,
-                    list(session.history),
-                    image_urls=image_urls,
-                    file_attachments=file_attachments,
-                    compressed_summary=session.compressed_summary,
-                    skill_registry=self._skill_registry,
-                    tool_registry=tool_registry,
-                    extra_system_messages=extra_system_messages,
-                    transient_system_messages=transient_system_messages,
-                    temperature=(
-                        self._default_temperature
-                        if temperature is None
-                        else temperature
-                    ),
-                    max_tokens=(
-                        self._default_max_tokens
-                        if max_tokens is None
-                        else max_tokens
-                    ),
-                    max_steps=self._default_max_steps,
-                    trace_callback=trace_callback,
+                memory_scope = _memory_scope_context(
+                    session,
+                    execution_context=execution_context,
+                    memory_support=turn_agent.memory_support,
                 )
+                with bind_memory_scope(memory_scope):
+                    result = await run_agent_turn(
+                        turn_agent,
+                        prompt,
+                        list(session.history),
+                        image_urls=image_urls,
+                        file_attachments=file_attachments,
+                        compressed_summary=session.compressed_summary,
+                        skill_registry=self._skill_registry,
+                        tool_registry=tool_registry,
+                        extra_system_messages=extra_system_messages,
+                        transient_system_messages=transient_system_messages,
+                        temperature=(
+                            self._default_temperature
+                            if temperature is None
+                            else temperature
+                        ),
+                        max_tokens=(
+                            self._default_max_tokens
+                            if max_tokens is None
+                            else max_tokens
+                        ),
+                        max_steps=self._default_max_steps,
+                        trace_callback=trace_callback,
+                    )
                 session.history = list(result.history)
                 session.compressed_summary = result.compressed_summary
                 deleted = await self._is_session_deleted(session.name)
@@ -640,32 +648,38 @@ class SessionAgentRunner:
                     system_prompt=self._agent.system_prompt,
                     memory_support=self._agent.memory_support,
                 )
-            result = await turn_agent.continue_with_tools(
-                history=list(session.history),
-                continued_messages=(
-                    dispatch.continued_messages if dispatch is not None else []
-                ),
-                outbound_content_blocks=(
-                    dispatch.outbound_content_blocks if dispatch is not None else []
-                ),
-                compressed_summary=session.compressed_summary,
-                tool_registry=tool_registry,
-                extra_system_messages=skill_system_messages or None,
-                transient_system_messages=transient_system_messages,
-                temperature=(
-                    self._default_temperature
-                    if temperature is None
-                    else temperature
-                ),
-                max_tokens=(
-                    self._default_max_tokens
-                    if max_tokens is None
-                    else max_tokens
-                ),
-                start_step=_approval_step_number(approval) + 1,
-                max_steps=self._default_max_steps,
-                trace_callback=trace_callback,
+            memory_scope = _memory_scope_context(
+                session,
+                execution_context=base_context,
+                memory_support=turn_agent.memory_support,
             )
+            with bind_memory_scope(memory_scope):
+                result = await turn_agent.continue_with_tools(
+                    history=list(session.history),
+                    continued_messages=(
+                        dispatch.continued_messages if dispatch is not None else []
+                    ),
+                    outbound_content_blocks=(
+                        dispatch.outbound_content_blocks if dispatch is not None else []
+                    ),
+                    compressed_summary=session.compressed_summary,
+                    tool_registry=tool_registry,
+                    extra_system_messages=skill_system_messages or None,
+                    transient_system_messages=transient_system_messages,
+                    temperature=(
+                        self._default_temperature
+                        if temperature is None
+                        else temperature
+                    ),
+                    max_tokens=(
+                        self._default_max_tokens
+                        if max_tokens is None
+                        else max_tokens
+                    ),
+                    start_step=_approval_step_number(approval) + 1,
+                    max_steps=self._default_max_steps,
+                    trace_callback=trace_callback,
+                )
             session.history = list(result.history)
             session.compressed_summary = result.compressed_summary
             _remember_approval_continuation(
@@ -818,6 +832,40 @@ class SessionAgentRunner:
             )
 
         return callback, run_id
+
+
+def _memory_scope_context(
+    session: ChatSession,
+    *,
+    execution_context: ToolExecutionContext | None,
+    memory_support: Any | None,
+) -> MemoryScopeContext | None:
+    if memory_support is None:
+        return None
+    owner_user_id = (
+        str(execution_context.user_id or "").strip()
+        if execution_context is not None
+        else str(getattr(memory_support, "owner_user_id", "") or "").strip()
+    )
+    if not owner_user_id:
+        return None
+    raw_character_name = session.metadata.get("role_name", "default")
+    character_name = normalize_name_token(str(raw_character_name or "default"))
+    return MemoryScopeContext(
+        owner_user_id=owner_user_id,
+        session_name=session.name,
+        character_name=character_name or "default",
+        run_id=(
+            str(execution_context.run_id or "").strip()
+            if execution_context is not None
+            else f"interactive-{session.name}"
+        ),
+        privacy_mode=(
+            bool(execution_context.privacy_mode)
+            if execution_context is not None
+            else False
+        ),
+    )
 
 
 def _message_to_trace_dict(message: LLMMessage) -> dict[str, Any]:

@@ -49,6 +49,7 @@ from echobot.orchestration import (
 )
 from echobot.providers.base import LLMProvider
 from echobot.providers.openai_compatible import OpenAICompatibleProvider
+from echobot.memory import ScopedMemoryService, ScopedMemorySupport
 from echobot.runtime.bootstrap import RuntimeContext, RuntimeOptions
 from echobot.runtime.settings import (
     DEFAULT_SHELL_SAFETY_MODE,
@@ -8606,7 +8607,9 @@ class AppApiTests(unittest.TestCase):
                         ),
                     )
                     await apply_started.wait()
-                    await runtime.session_service.set_current_session("aba-target")
+                    # Bypass the Gateway lifecycle lock to model an external
+                    # pointer ABA while the role transaction is in flight.
+                    runtime.context.session_store.set_current_session("aba-target")
                     release_apply.set()
                     return await asyncio.gather(role_task, return_exceptions=True)
 
@@ -9228,6 +9231,75 @@ class AppApiTests(unittest.TestCase):
 
             self.assertEqual(200, listed_after_delete.status_code)
             self.assertEqual(["default"], [item["name"] for item in listed_after_delete.json()])
+
+    def test_legacy_role_delete_uses_character_memory_and_settings_lifecycle(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            app = create_app(
+                runtime_options=RuntimeOptions(
+                    workspace=workspace,
+                    no_tools=True,
+                    no_skills=True,
+                    no_memory=True,
+                    no_heartbeat=True,
+                ),
+                channel_config_path=workspace / ".echobot" / "channels.json",
+                context_builder=build_test_context,
+            )
+
+            with TestClient(app) as client:
+                runtime = client.app.state.runtime
+                memory_service = ScopedMemoryService(
+                    workspace / ".echobot" / "memory" / "catalog.sqlite3",
+                    owner_user_id="local",
+                )
+                runtime.context.memory_support = ScopedMemorySupport(
+                    memory_service,
+                    working_dir=workspace / ".echobot" / "memory",
+                )
+                created = client.post(
+                    "/api/roles",
+                    json={"name": "Legacy Host", "prompt": "Host prompt"},
+                )
+                runtime.character_profile_settings_service.set_emotion_maps(
+                    "legacy-host",
+                    [{"emotion": "happy", "expression": "smile"}],
+                )
+                memory = memory_service.create(
+                    content="Old Character memory must not be inherited.",
+                    scope_kind="character",
+                    scope_key="legacy-host",
+                    source_kind="manual",
+                    source_ref="legacy-role-delete",
+                    actor_user_id="local",
+                    review_status="accepted",
+                )
+
+                deleted = client.delete("/api/roles/legacy-host")
+                recreated = client.post(
+                    "/api/roles",
+                    json={"name": "Legacy Host", "prompt": "Fresh prompt"},
+                )
+
+                self.assertEqual(200, created.status_code)
+                self.assertEqual(200, deleted.status_code)
+                self.assertEqual(200, recreated.status_code)
+                self.assertIsNotNone(
+                    memory_service.get(memory.memory_id, include_inactive=True).deleted_at,
+                )
+                self.assertEqual(
+                    [],
+                    memory_service.list_entries(
+                        scope_kind="character",
+                        scope_key="legacy-host",
+                    ),
+                )
+                self.assertEqual(
+                    [],
+                    runtime.character_profile_settings_service.emotion_maps_for_role(
+                        "legacy-host",
+                    ),
+                )
 
     def test_session_endpoints_support_chinese_names(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

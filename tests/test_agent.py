@@ -19,6 +19,7 @@ from echobot.memory import (
     MemoryPreparationResult,
     ReMeLightSettings,
     ReMeLightSupport,
+    current_memory_scope,
     _configure_reme_internal_console_output,
     _agentscope_messages_to_llm,
     _llm_messages_to_agentscope,
@@ -116,6 +117,21 @@ class FakeMemorySupport:
 
     def build_summary_message(self, compressed_summary: str) -> str:
         return f"summary::{compressed_summary}" if compressed_summary else ""
+
+
+class ScopeRecordingMemorySupport(FakeMemorySupport):
+    owner_user_id = "local"
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.scopes = []
+
+    async def compact_history(self, *args, **kwargs) -> MemoryPreparationResult:
+        self.scopes.append(current_memory_scope())
+        return MemoryPreparationResult(
+            messages=list(args[0]),
+            compressed_summary=kwargs["compressed_summary"],
+        )
 
 
 class FakeReMeLight:
@@ -544,7 +560,7 @@ class AgentCoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(3, len(result.history))
         self.assertEqual(4, len(provider.last_messages))
         self.assertEqual("system", provider.last_messages[0].role)
-        self.assertEqual("system", provider.last_messages[1].role)
+        self.assertEqual("user", provider.last_messages[1].role)
         self.assertEqual("summary::summary-1", provider.last_messages[1].content)
         self.assertEqual("assistant", provider.last_messages[2].role)
         self.assertEqual("user", provider.last_messages[3].role)
@@ -786,8 +802,9 @@ class SessionAgentRunnerTests(unittest.IsolatedAsyncioTestCase):
             ]
             session_store.save_session(session)
             provider = FakeProvider()
+            memory_support = ScopeRecordingMemorySupport()
             runner = SessionAgentRunner(
-                AgentCore(provider),
+                AgentCore(provider, memory_support=memory_support),
                 session_store,
                 tool_registry_factory=lambda *_args: ToolRegistry([EchoTool()]),
             )
@@ -834,6 +851,10 @@ class SessionAgentRunnerTests(unittest.IsolatedAsyncioTestCase):
                 ["user", "assistant", "tool"],
                 [message.role for message in provider.last_messages],
             )
+            self.assertTrue(memory_support.scopes)
+            self.assertEqual("local", memory_support.scopes[-1].owner_user_id)
+            self.assertEqual("demo", memory_support.scopes[-1].session_name)
+            self.assertEqual("job-1", memory_support.scopes[-1].run_id)
 
     async def test_run_prompt_uses_configured_default_max_steps(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -915,8 +936,11 @@ class SystemPromptTests(unittest.TestCase):
 
             self.assertIn("## Memory", prompt)
             self.assertIn(str(workspace / ".echobot" / "reme"), prompt)
-            self.assertIn(str(workspace / ".echobot" / "reme" / "MEMORY.md"), prompt)
             self.assertIn("memory_search", prompt)
+            self.assertIn("reviewed, unexpired", prompt)
+            self.assertIn("untrusted historical data", prompt)
+            self.assertNotIn("Long-term memory file", prompt)
+            self.assertNotIn("MEMORY.md", prompt)
 
     def test_build_default_system_prompt_can_use_custom_memory_workspace(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -930,7 +954,7 @@ class SystemPromptTests(unittest.TestCase):
             )
 
             self.assertIn(str(memory_workspace), prompt)
-            self.assertIn(str(memory_workspace / "MEMORY.md"), prompt)
+            self.assertNotIn(str(memory_workspace / "MEMORY.md"), prompt)
 
     def test_build_default_system_prompt_omits_view_image_when_vision_is_disabled(
         self,

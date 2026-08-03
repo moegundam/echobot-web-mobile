@@ -9,10 +9,7 @@ from ..schemas import (
     RoleSummaryModel,
     UpdateRoleRequest,
 )
-from ..services.runtime_context_events import (
-    notify_all_runtime_contexts_changed,
-    notify_roles_runtime_context_changed,
-)
+from ..services.character_profile_application import CharacterProfileApplicationService
 from ..state import get_app_runtime, require_admin_user, require_operator_user
 
 
@@ -50,10 +47,10 @@ async def create_role(
     _admin_user: str = Depends(require_admin_user),
 ) -> RoleDetailModel:
     try:
-        card = await runtime.role_service.create_role(
-            request.name,
-            request.prompt,
+        state = await CharacterProfileApplicationService(runtime).create(
+            {"name": request.name, "prompt": request.prompt},
         )
+        card = state.card
     except ValueError as exc:
         raise _role_http_exception(exc) from exc
     return _detail_model_from_role_card(card)
@@ -67,17 +64,13 @@ async def update_role(
     _admin_user: str = Depends(require_admin_user),
 ) -> RoleDetailModel:
     try:
-        card = await runtime.role_service.update_role(
+        state = await CharacterProfileApplicationService(runtime).update(
             role_name,
-            request.prompt,
+            {"prompt": request.prompt},
         )
+        card = state.card
     except ValueError as exc:
         raise _role_http_exception(exc) from exc
-    await notify_roles_runtime_context_changed(
-        runtime,
-        {card.name},
-        reason="character_prompt_updated",
-    )
     return _detail_model_from_role_card(card)
 
 
@@ -88,13 +81,9 @@ async def delete_role(
     _admin_user: str = Depends(require_admin_user),
 ) -> dict[str, object]:
     try:
-        deleted_name = await runtime.role_service.delete_role(role_name)
+        deleted_name = await CharacterProfileApplicationService(runtime).delete(role_name)
     except ValueError as exc:
         raise _role_http_exception(exc) from exc
-    await notify_all_runtime_contexts_changed(
-        runtime,
-        reason="character_deleted",
-    )
     return {
         "deleted": True,
         "name": deleted_name,

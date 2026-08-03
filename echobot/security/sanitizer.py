@@ -27,6 +27,14 @@ _PRIVATE_KEY_LABEL = " ".join(("PRIVATE", "KEY"))
 _AUTHORIZATION_PATTERN = re.compile(
     r"(?i)\b(authorization\b\s*[:=]?\s*(?:bearer|basic)\s+)([^\s,;]+)"
 )
+_INLINE_SECRET_KEY = (
+    r"(?:api[\s_-]*key|access[\s_-]*token|bot[\s_-]*token|"
+    r"client[\s_-]*secret|webhook[\s_-]*url|authorization|"
+    r"credentials?|password|passwd|secret|token|cookie)"
+)
+_SECRET_ASSIGNMENT_PATTERN = re.compile(
+    rf"(?i)\b{_INLINE_SECRET_KEY}\b\s*[:=]\s*"
+)
 _OPENAI_TOKEN_PATTERN = re.compile(
     rf"\b{re.escape(_OPENAI_TOKEN_PREFIX)}[A-Za-z0-9][A-Za-z0-9_-]{{10,}}\b"
 )
@@ -331,6 +339,8 @@ def _sanitize_json_string(
 def _sanitize_inline_patterns(value: str) -> str:
     sanitized = _PEM_PRIVATE_KEY_PATTERN.sub(REDACTED_TEXT, value)
     sanitized = _AUTHORIZATION_PATTERN.sub(r"\1" + REDACTED_TEXT, sanitized)
+    sanitized = _sanitize_url_userinfo(sanitized)
+    sanitized = _sanitize_secret_assignments(sanitized)
     for pattern in (
         _OPENAI_TOKEN_PATTERN,
         _GITHUB_CLASSIC_TOKEN_PATTERN,
@@ -340,6 +350,104 @@ def _sanitize_inline_patterns(value: str) -> str:
     ):
         sanitized = pattern.sub(REDACTED_TEXT, sanitized)
     return sanitized
+
+
+def _sanitize_secret_assignments(value: str) -> str:
+    """Redact assignment values with a small escape-aware scanner.
+
+    An unterminated quoted value is treated as secret through the end of the
+    input. This favors preventing disclosure over preserving text whose
+    boundary cannot be established safely.
+    """
+    matches = list(_SECRET_ASSIGNMENT_PATTERN.finditer(value))
+    if not matches:
+        return value
+
+    output: list[str] = []
+    cursor = 0
+    for match in matches:
+        if match.start() < cursor:
+            continue
+        value_start = match.end()
+        output.append(value[cursor:value_start])
+        if value_start >= len(value):
+            output.append(REDACTED_TEXT)
+            cursor = value_start
+            continue
+
+        delimiter = value[value_start]
+        if delimiter in "\"'":
+            value_end = _scan_quoted_value(value, value_start, delimiter)
+            if value_end is None:
+                output.append(delimiter + REDACTED_TEXT)
+                cursor = len(value)
+                break
+            output.append(delimiter + REDACTED_TEXT + delimiter)
+            cursor = value_end + 1
+            continue
+
+        value_end = value_start
+        while value_end < len(value) and value[value_end] not in " \t\r\n,;&#":
+            value_end += 1
+        output.append(REDACTED_TEXT)
+        cursor = value_end
+
+    output.append(value[cursor:])
+    return "".join(output)
+
+
+def _scan_quoted_value(value: str, opening: int, delimiter: str) -> int | None:
+    index = opening + 1
+    while index < len(value):
+        character = value[index]
+        if character == "\\":
+            index += 2
+            continue
+        if character == delimiter:
+            return index
+        index += 1
+    return None
+
+
+def _sanitize_url_userinfo(value: str) -> str:
+    """Redact URL passwords while treating the final @ as authority boundary."""
+    scheme_pattern = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://")
+    matches = list(scheme_pattern.finditer(value))
+    if not matches:
+        return value
+
+    output: list[str] = []
+    cursor = 0
+    for match in matches:
+        if match.start() < cursor:
+            continue
+        authority_start = match.end()
+        authority_end = authority_start
+        while authority_end < len(value) and value[authority_end] not in " /?#\t\r\n":
+            authority_end += 1
+        authority = value[authority_start:authority_end]
+        at_index = authority.rfind("@")
+        if at_index < 0:
+            continue
+        userinfo = authority[:at_index]
+        separator_start = userinfo.find(":")
+        separator_end = separator_start + 1
+        if separator_start < 0:
+            encoded_separator = re.search(r"(?i)%3a", userinfo)
+            if encoded_separator is not None:
+                separator_start = encoded_separator.start()
+                separator_end = encoded_separator.end()
+        # A URL may omit the username and use ``:password@host``. The
+        # separator is valid at offset zero in that form.
+        if separator_start < 0 or separator_end == len(userinfo):
+            continue
+        output.append(value[cursor:authority_start + separator_end])
+        output.append(REDACTED_TEXT)
+        output.append(value[authority_start + at_index:authority_end])
+        cursor = authority_end
+
+    output.append(value[cursor:])
+    return "".join(output)
 
 
 def _trim_string(value: str, *, max_string_bytes: int) -> str:

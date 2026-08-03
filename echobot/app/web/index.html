@@ -455,6 +455,28 @@
                             </div>
                         </dl>
                     </section>
+                    <details id="console-memory-panel" class="console-memory-panel">
+                        <summary class="console-memory-summary">
+                            <div>
+                                <p class="section-title" data-i18n-key="console.memoryTitle">Session Memory</p>
+                                <span class="muted-text" data-i18n-key="console.memoryHelp">
+                                    Review local memory candidates for this Session. Model, voice, and character settings are unchanged.
+                                </span>
+                            </div>
+                            <span class="settings-summary-icon" aria-hidden="true"></span>
+                        </summary>
+                        <div class="console-memory-body">
+                            <div class="console-memory-toolbar">
+                                <span id="memory-panel-status" class="muted-text" role="status" aria-live="polite" data-i18n-key="console.memorySelectSession">
+                                    Select a Session to review memory.
+                                </span>
+                                <button id="memory-refresh-button" class="ghost-button ghost-button-compact" type="button">
+                                    <span data-i18n-key="console.refresh">Refresh</span>
+                                </button>
+                            </div>
+                            <div id="memory-entry-list" class="memory-entry-list"></div>
+                        </div>
+                    </details>
                     <section class="console-admin-handoff" data-admin-only hidden aria-label="Admin setup" data-i18n-aria-label-key="console.adminHandoff">
                         <div>
                             <p class="section-title" data-i18n-key="console.adminHandoff">Detailed setup</p>
@@ -1222,6 +1244,6 @@
     <script src="/web/assets/vendor/pixi.min.js"></script>
     <script src="/web/assets/vendor/live2dcubismcore.min.js"></script>
     <script src="/web/assets/vendor/cubism4.min.js"></script>
-    <script type="module" src="/web/assets/app.js?v=session-runtime-p1-4-mobile-workspace-9-privacy-p4-1"></script>
+    <script type="module" src="/web/assets/app.js?v=session-runtime-p1-4-mobile-workspace-9-memory-v2-2"></script>
 </body>
 </html>

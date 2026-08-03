@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from types import SimpleNamespace
+
+import pytest
 
 from echobot.app.services.runtime_composition import (
     RuntimeComposition,
     build_runtime_composition,
 )
+from echobot.concurrency import AsyncReentrantLock
 
 
 class _SpeechService:
@@ -29,12 +33,14 @@ def test_runtime_composition_builds_shared_service_graph(tmp_path: Path) -> None
     context = _context(tmp_path)
     tts = _SpeechService("tts")
     asr = _SpeechService("asr")
+    binding_lock = AsyncReentrantLock()
 
     composition = build_runtime_composition(
         context=context,
         storage_root=tmp_path / ".echobot",
         tts_service=tts,
         asr_service=asr,
+        session_binding_lock=binding_lock,
     )
 
     assert isinstance(composition, RuntimeComposition)
@@ -51,6 +57,21 @@ def test_runtime_composition_builds_shared_service_graph(tmp_path: Path) -> None
     assert composition.web_console_service is not None
     assert composition.runtime_profile_applier is not None
     assert composition.channel_service is None
+    assert composition.session_service._session_binding_lock is binding_lock
+    assert composition.role_service._binding_lock is binding_lock
+
+
+def test_runtime_composition_rejects_non_reentrant_binding_lock(tmp_path: Path) -> None:
+    context = _context(tmp_path)
+
+    with pytest.raises(TypeError, match="AsyncReentrantLock"):
+        build_runtime_composition(
+            context=context,
+            storage_root=tmp_path / ".echobot",
+            tts_service=_SpeechService("tts"),
+            asr_service=_SpeechService("asr"),
+            session_binding_lock=asyncio.Lock(),
+        )
 
 
 def test_runtime_composition_app_and_user_inputs_have_parity(tmp_path: Path) -> None:

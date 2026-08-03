@@ -10,6 +10,7 @@ from ..channels import InboundMessage, MessageBus, OutboundMessage
 from ..channels.types import DeliveryTarget
 from ..commands.bindings import GatewayCommandContext, dispatch_gateway_command
 from ..commands.route_sessions import parse_route_session_command
+from ..concurrency import AsyncReentrantLock
 from ..models import MessageContent, is_message_content_empty, message_content_to_text
 from ..runtime.scheduled_tasks import (
     build_cron_job_executor as build_shared_cron_job_executor,
@@ -60,6 +61,7 @@ class GatewayRuntime:
         delivery_store: DeliveryStore | None = None,
         route_session_store: RouteSessionStore | None = None,
         *,
+        session_binding_lock: asyncio.Lock | AsyncReentrantLock | None = None,
         max_inflight_messages: int = 32,
         runtime_for_user: Callable[[str], Awaitable[Any]] | None = None,
         stage_event_publisher: StageEventPublisher | None = None,
@@ -87,6 +89,7 @@ class GatewayRuntime:
                 core_session_service,
                 route_session_store=route_session_store,
                 delivery_store=delivery_store,
+                session_binding_lock=session_binding_lock,
             )
         self._session_service = session_service
         self._inflight_tasks: set[asyncio.Task[None]] = set()

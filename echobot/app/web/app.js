@@ -19,6 +19,7 @@ import { createChatModule } from "./features/chat/index.js?v=response-language-2
 import { createLayoutModule } from "./features/layout/index.js?v=console-layout-7";
 import { initMobileConsoleWorkspace } from "./features/layout/mobile-workspace.js?v=mobile-workspace-3";
 import { createLive2DModule } from "./features/live2d/index.js?v=session-runtime-p1-2";
+import { createMemoryModule } from "./features/memory.js?v=memory-v2-2";
 import { createRolesModule } from "./features/roles.js?v=session-runtime-p1-2";
 import { createRuntimeEditsController } from "./features/runtime-edits.js?v=session-runtime-p1-3";
 import { createSessionsModule } from "./features/sessions.js?v=session-runtime-p1-3";
@@ -64,6 +65,7 @@ const i18n = initShellI18n({
         layout?.refreshSidebarLabels?.();
         layout?.refreshLocalizedText?.();
         live2d?.refreshLocalizedText?.();
+        memory?.refreshLocalizedText?.();
         tts?.refreshLocalizedText?.();
         asr?.refreshLocalizedText?.();
         sessions?.refreshLocalizedText?.();
@@ -150,6 +152,12 @@ const sessions = createSessionsModule({
     stopSpeechPlayback: tts.stopSpeechPlayback,
     t: i18n.t,
 });
+const memory = createMemoryModule({
+    getSessionName: () => sessionState.currentSessionName,
+    requestJson,
+    setRunStatus: status.setRunStatus,
+    t: i18n.t,
+});
 const roles = createRolesModule({
     addMessage,
     getModelProfilesPayload: () => appState.config && appState.config.model_profiles || null,
@@ -208,6 +216,7 @@ sessions.bindRuntimeHooks({
     confirmDiscardChanges: runtimeEdits.confirmDiscardChanges,
     markApplied: runtimeEdits.markApplied,
     markRuntimeDirty: runtimeEdits.markRuntimeDirty,
+    afterSessionChange: memory.afterSessionChange,
 });
 roles.bindSessionHooks({
     markRuntimeDirty: runtimeEdits.markRuntimeDirty,
@@ -225,6 +234,7 @@ async function initializePage() {
     initializeModelProfileControls();
     initializeConsoleSaveControls();
     runtimeEdits.initialize();
+    memory.initialize();
     initializeMessageInteractions();
     wireAppEvents({
         asr,

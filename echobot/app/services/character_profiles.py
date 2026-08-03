@@ -7,6 +7,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
+from ...atomic_files import atomic_write_text
 from ...orchestration import normalize_role_name
 
 
@@ -247,10 +248,10 @@ class CharacterProfileSettingsService:
         return state
 
     def _save_state_unlocked(self, state: dict[str, Any]) -> None:
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        self._path.write_text(
+        atomic_write_text(
+            self._path,
             json.dumps(state, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
+            mode=0o600,
         )
 
 

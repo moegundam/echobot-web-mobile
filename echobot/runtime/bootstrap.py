@@ -2,14 +2,19 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ..attachments import AttachmentStore, DEFAULT_FILE_BUDGET, FileBudget
 from ..agent import AgentCore
 from ..config import configure_runtime_logging, load_env_file
 from ..images import DEFAULT_IMAGE_BUDGET, ImageBudget
-from ..memory import ReMeLightSettings, ReMeLightSupport
+from ..memory import (
+    ReMeLightSettings,
+    ReMeLightSupport,
+    ScopedMemoryService,
+    ScopedMemorySupport,
+)
 from ..mcp import (
     MCPMaintenancePolicy,
     MCPProfileRepository,
@@ -98,7 +103,7 @@ class RuntimeContext:
     session_runner: SessionAgentRunner
     coordinator: ConversationCoordinator
     role_registry: RoleCardRegistry
-    memory_support: ReMeLightSupport | None
+    memory_support: ScopedMemorySupport | None
     heartbeat_file_path: Path
     heartbeat_interval_seconds: int
     tool_registry_factory: ToolRegistryFactory
@@ -211,7 +216,7 @@ def build_runtime_context(
     )
 
     memory_support = None
-    if not options.no_memory and ReMeLightSupport.is_available():
+    if not options.no_memory:
         memory_settings = ReMeLightSettings.from_provider_settings(
             workspace,
             settings,
@@ -221,7 +226,24 @@ def build_runtime_context(
                 workspace,
                 options.memory_workspace,
             )
-        memory_support = ReMeLightSupport(memory_settings)
+        memory_root = memory_settings.working_dir
+        legacy_support_factory = None
+        if ReMeLightSupport.is_available():
+            legacy_support_factory = lambda path: ReMeLightSupport(
+                replace(memory_settings, working_dir=path)
+            )
+        memory_support = ScopedMemorySupport(
+            ScopedMemoryService(
+                memory_root / "catalog.sqlite3",
+                owner_user_id=owner_user_id,
+                default_ttl_days=_env_int("ECHOBOT_MEMORY_TTL_DAYS", 30),
+                retention_days=_env_int("ECHOBOT_MEMORY_RETENTION_DAYS", 90),
+            ),
+            working_dir=memory_root,
+            legacy_support_factory=legacy_support_factory,
+            capture_turns=_env_bool("ECHOBOT_MEMORY_CAPTURE_TURNS", True),
+            legacy_support_max_scopes=_memory_reme_max_scopes(),
+        )
 
     provider = OpenAICompatibleProvider(
         settings,
@@ -389,7 +411,7 @@ def _build_tool_registry_factory(
     workspace: Path,
     attachment_store: AttachmentStore,
     supports_image_input: bool,
-    memory_support: ReMeLightSupport | None,
+    memory_support: ScopedMemorySupport | None,
     cron_service: CronService,
     runtime_controls: RuntimeControls,
     owner_user_id: str,
@@ -437,7 +459,7 @@ def _build_system_prompt_provider(
     *,
     workspace: Path,
     supports_image_input: bool,
-    memory_support: ReMeLightSupport | None,
+    memory_support: ScopedMemorySupport | None,
     cron_store_path: Path,
     heartbeat_file_path: Path,
     heartbeat_interval_seconds: int,
@@ -608,6 +630,10 @@ def _env_int(name: str, default: int) -> int:
         return max(int(raw_value), 1)
     except ValueError:
         return default
+
+
+def _memory_reme_max_scopes() -> int:
+    return min(_env_int("ECHOBOT_MEMORY_REME_MAX_SCOPES", 8), 64)
 
 
 def _env_bool(name: str, default: bool) -> bool:

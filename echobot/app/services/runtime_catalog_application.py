@@ -138,10 +138,15 @@ class RuntimeCatalogApplicationService:
                 session.name,
                 override_payload,
             )
+            privacy_mode = override_payload.get("privacy_mode")
+            if privacy_mode is True:
+                await self._set_memory_privacy_mode(session.name, enabled=True)
             await apply_runtime_override_if_current_session(
                 self._runtime,
                 session.name,
             )
+            if privacy_mode is False:
+                await self._set_memory_privacy_mode(session.name, enabled=False)
         except SessionRuntimeContextError:
             raise
         except ValueError as exc:
@@ -152,6 +157,26 @@ class RuntimeCatalogApplicationService:
             reason="session_runtime_override_updated",
         )
         return session.name
+
+    async def _set_memory_privacy_mode(
+        self,
+        session_name: str,
+        *,
+        enabled: bool,
+    ) -> None:
+        memory_support = getattr(self._runtime.context, "memory_support", None)
+        if memory_support is None:
+            return
+        try:
+            await memory_support.set_session_privacy_mode(
+                session_name,
+                enabled=enabled,
+            )
+        except Exception as exc:
+            raise SessionRuntimeContextError(
+                503,
+                "Unable to enforce Session privacy mode",
+            ) from exc
 
     async def _clear_session_runtime_profile_references(
         self,

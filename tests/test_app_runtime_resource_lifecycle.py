@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from echobot.app.runtime import AppRuntime, AppRuntimeStopError
 from echobot.app.services.stage_event_redis import RedisStreamsStageEventBroker
+from echobot.app.services.session_runtime_overrides import (
+    SessionRuntimeOverrideService,
+)
 from echobot.app.services.user_scoped_runtime import (
     UserScopedRuntime,
     UserScopedRuntimeStopError,
@@ -78,6 +82,228 @@ class _SessionContext:
 
 
 class AppRuntimeResourceLifecycleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_app_runtime_reconciles_pending_deletions_before_gateway_start(self) -> None:
+        coordinator = _AsyncResource()
+        context = _SessionContext(coordinator)
+        context.workspace = Path(".")
+        context.storage_root = None
+        context.attachment_store = object()
+        context.memory_support = None
+        channels = _ChannelManagerResource()
+        session_service = SimpleNamespace(
+            reconcile_pending_deletions=AsyncMock(
+                side_effect=RuntimeError("reconciliation sentinel"),
+            ),
+        )
+        composition = SimpleNamespace(session_service=session_service)
+        composition.install_on = lambda runtime: setattr(
+            runtime,
+            "session_service",
+            session_service,
+        )
+        runtime = AppRuntime(
+            runtime_options=RuntimeOptions(workspace=Path(".")),
+            channel_config_path=".echobot/channels.json",
+            context_builder=lambda _options: context,
+            tts_service_builder=lambda _workspace: _AsyncResource(),
+            asr_service_builder=lambda _workspace: _AsyncResource(),
+        )
+
+        with (
+            patch(
+                "echobot.app.runtime.ChannelRuntimeManager",
+                return_value=channels,
+            ),
+            patch(
+                "echobot.app.runtime.build_runtime_composition",
+                return_value=composition,
+            ),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "reconciliation sentinel"):
+                await runtime._start_resources()
+
+        session_service.reconcile_pending_deletions.assert_awaited_once_with()
+        self.assertEqual(1, channels.start_calls)
+        await channels.stop()
+
+    async def test_user_runtime_reconciles_pending_deletions_before_activation(self) -> None:
+        coordinator = _AsyncResource()
+        context = _SessionContext(coordinator)
+        context.workspace = Path(".")
+        context.memory_support = None
+        parent = SimpleNamespace(
+            context=object(),
+            runtime_options=RuntimeOptions(workspace=Path(".")),
+            _context_builder=lambda _options: context,
+            _tts_service_builder=lambda _workspace: _AsyncResource(),
+            _asr_service_builder=lambda _workspace: _AsyncResource(),
+            model_profile_service=None,
+            character_profile_settings_service=None,
+            stage_event_broker=object(),
+        )
+        session_service = SimpleNamespace(
+            reconcile_pending_deletions=AsyncMock(
+                side_effect=RuntimeError("user reconciliation sentinel"),
+            ),
+        )
+        composition = SimpleNamespace(session_service=session_service)
+        composition.install_on = lambda runtime: setattr(
+            runtime,
+            "session_service",
+            session_service,
+        )
+        runtime = UserScopedRuntime(
+            parent=parent,
+            user_id="operator@example.test",
+            storage_root=Path(".echobot/users/operator"),
+        )
+
+        with patch(
+            "echobot.app.services.user_scoped_runtime.build_runtime_composition",
+            return_value=composition,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "user reconciliation sentinel"):
+                await runtime._start_resources()
+
+        session_service.reconcile_pending_deletions.assert_awaited_once_with()
+
+    async def test_app_runtime_reconciles_characters_before_gateway_activation(self) -> None:
+        coordinator = _AsyncResource()
+        context = _SessionContext(coordinator)
+        context.workspace = Path(".")
+        context.storage_root = None
+        context.attachment_store = object()
+        context.memory_support = None
+        channels = _ChannelManagerResource()
+        order: list[str] = []
+
+        async def reconcile_sessions() -> None:
+            order.append("sessions")
+
+        async def reconcile_character_mutations() -> None:
+            order.append("character-mutations")
+
+        async def reconcile_character_deletions() -> None:
+            order.append("character-deletions")
+            raise RuntimeError("character reconciliation sentinel")
+
+        session_service = SimpleNamespace(
+            reconcile_pending_deletions=AsyncMock(side_effect=reconcile_sessions),
+        )
+        composition = SimpleNamespace(session_service=session_service)
+        composition.install_on = lambda runtime: setattr(
+            runtime,
+            "session_service",
+            session_service,
+        )
+        character_application = SimpleNamespace(
+            reconcile_pending_mutations=AsyncMock(
+                side_effect=reconcile_character_mutations,
+            ),
+            reconcile_pending_deletions=AsyncMock(
+                side_effect=reconcile_character_deletions,
+            ),
+        )
+        runtime = AppRuntime(
+            runtime_options=RuntimeOptions(workspace=Path(".")),
+            channel_config_path=".echobot/channels.json",
+            context_builder=lambda _options: context,
+            tts_service_builder=lambda _workspace: _AsyncResource(),
+            asr_service_builder=lambda _workspace: _AsyncResource(),
+        )
+
+        with (
+            patch("echobot.app.runtime.ChannelRuntimeManager", return_value=channels),
+            patch("echobot.app.runtime.build_runtime_composition", return_value=composition),
+            patch(
+                "echobot.app.runtime.CharacterProfileApplicationService",
+                return_value=character_application,
+            ),
+        ):
+            with self.assertRaisesRegex(
+                RuntimeError,
+                "character reconciliation sentinel",
+            ):
+                await runtime._start_resources()
+
+        self.assertEqual(
+            ["sessions", "character-mutations", "character-deletions"],
+            order,
+        )
+        self.assertIsNone(runtime.gateway)
+        await channels.stop()
+
+    async def test_user_runtime_reconciles_characters_before_activation(self) -> None:
+        coordinator = _AsyncResource()
+        context = _SessionContext(coordinator)
+        context.workspace = Path(".")
+        context.memory_support = None
+        order: list[str] = []
+
+        async def reconcile_sessions() -> None:
+            order.append("sessions")
+
+        async def reconcile_character_mutations() -> None:
+            order.append("character-mutations")
+
+        async def reconcile_character_deletions() -> None:
+            order.append("character-deletions")
+            raise RuntimeError("user character reconciliation sentinel")
+
+        parent = SimpleNamespace(
+            context=object(),
+            runtime_options=RuntimeOptions(workspace=Path(".")),
+            _context_builder=lambda _options: context,
+            _tts_service_builder=lambda _workspace: _AsyncResource(),
+            _asr_service_builder=lambda _workspace: _AsyncResource(),
+            model_profile_service=None,
+            character_profile_settings_service=None,
+            stage_event_broker=object(),
+        )
+        session_service = SimpleNamespace(
+            reconcile_pending_deletions=AsyncMock(side_effect=reconcile_sessions),
+        )
+        composition = SimpleNamespace(session_service=session_service)
+        composition.install_on = lambda runtime: setattr(
+            runtime,
+            "session_service",
+            session_service,
+        )
+        character_application = SimpleNamespace(
+            reconcile_pending_mutations=AsyncMock(
+                side_effect=reconcile_character_mutations,
+            ),
+            reconcile_pending_deletions=AsyncMock(
+                side_effect=reconcile_character_deletions,
+            ),
+        )
+        runtime = UserScopedRuntime(
+            parent=parent,
+            user_id="operator@example.test",
+            storage_root=Path(".echobot/users/operator"),
+        )
+
+        with (
+            patch(
+                "echobot.app.services.user_scoped_runtime.build_runtime_composition",
+                return_value=composition,
+            ),
+            patch(
+                "echobot.app.services.user_scoped_runtime.CharacterProfileApplicationService",
+                return_value=character_application,
+            ),
+        ):
+            with self.assertRaisesRegex(
+                RuntimeError,
+                "user character reconciliation sentinel",
+            ):
+                await runtime._start_resources()
+
+        self.assertEqual(
+            ["sessions", "character-mutations", "character-deletions"],
+            order,
+        )
+
     async def test_cli_cleanup_attempts_every_resource_after_stop_failure(self) -> None:
         cron = _ServiceStopResource(error=RuntimeError("cron stop failed"))
         heartbeat = _ServiceStopResource()
@@ -184,6 +410,56 @@ class AppRuntimeResourceLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(1, tts.calls)
         self.assertEqual(1, asr.calls)
         self.assertFalse(runtime._started)
+
+    async def test_user_runtime_loads_disk_backed_services_off_event_loop(self) -> None:
+        coordinator = _AsyncResource()
+        context = _SessionContext(coordinator)
+        context.workspace = Path(".")
+        context.memory_support = _AsyncResource()
+        parent = SimpleNamespace(
+            context=object(),
+            runtime_options=RuntimeOptions(workspace=Path(".")),
+            _context_builder=lambda _options: context,
+            _tts_service_builder=lambda _workspace: _AsyncResource(),
+            _asr_service_builder=lambda _workspace: _AsyncResource(),
+            model_profile_service=None,
+            character_profile_settings_service=None,
+            stage_event_broker=object(),
+        )
+        runtime = UserScopedRuntime(
+            parent=parent,
+            user_id="operator@example.test",
+            storage_root=Path(".echobot/users/operator"),
+        )
+        event_loop_thread = threading.get_ident()
+        policy_threads: list[int] = []
+        composition_threads: list[int] = []
+
+        def build_policy(**kwargs):
+            policy_threads.append(threading.get_ident())
+            return SessionRuntimeOverrideService(**kwargs)
+
+        def build_composition(**_kwargs):
+            composition_threads.append(threading.get_ident())
+            raise RuntimeError("composition thread sentinel")
+
+        with (
+            patch(
+                "echobot.app.services.user_scoped_runtime.SessionRuntimeOverrideService",
+                side_effect=build_policy,
+            ),
+            patch(
+                "echobot.app.services.user_scoped_runtime.build_runtime_composition",
+                side_effect=build_composition,
+            ),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "composition thread sentinel"):
+                await runtime.start()
+
+        self.assertEqual(1, len(policy_threads))
+        self.assertEqual(1, len(composition_threads))
+        self.assertNotEqual(event_loop_thread, policy_threads[0])
+        self.assertNotEqual(event_loop_thread, composition_threads[0])
 
     async def test_stop_closes_session_stores_and_owned_stage_broker(self) -> None:
         runtime, resources = _runtime_stub()

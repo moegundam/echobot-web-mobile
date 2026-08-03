@@ -1456,3 +1456,98 @@ html[data-layout-mode="tablet"][data-viewport-orientation="landscape"] .messages
     white-space: pre-wrap;
     word-break: break-word;
 }
+.console-memory-panel {
+    border-top: 1px solid var(--border-color);
+    padding-top: 0.75rem;
+}
+
+.console-memory-summary {
+    align-items: center;
+    cursor: pointer;
+    display: flex;
+    gap: 0.75rem;
+    justify-content: space-between;
+    list-style: none;
+}
+
+.console-memory-summary::-webkit-details-marker {
+    display: none;
+}
+
+.console-memory-body {
+    display: grid;
+    gap: 0.75rem;
+    padding-top: 0.75rem;
+}
+
+.console-memory-toolbar,
+.memory-entry-header,
+.memory-entry-controls {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.console-memory-toolbar {
+    justify-content: space-between;
+}
+
+.memory-entry-list {
+    display: grid;
+    gap: 0.625rem;
+}
+
+.memory-entry-row {
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    display: grid;
+    gap: 0.625rem;
+    padding: 0.75rem;
+}
+
+.memory-entry-content {
+    margin: 0;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
+
+.memory-status {
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    padding: 0.2rem 0.5rem;
+}
+
+.memory-status-pending {
+    background: color-mix(in srgb, var(--warning-color, #c47f00) 18%, transparent);
+}
+
+.memory-status-accepted {
+    background: color-mix(in srgb, var(--success-color, #19764a) 18%, transparent);
+}
+
+.memory-status-rejected,
+.memory-status-expired {
+    background: color-mix(in srgb, var(--muted-color, #6b7280) 16%, transparent);
+}
+
+.memory-provenance {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.memory-expiry-field {
+    align-items: center;
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+}
+
+.memory-expiry-field input {
+    max-width: 100%;
+}
+
+#memory-panel-status.is-error {
+    color: var(--danger-color, #b42318);
+}

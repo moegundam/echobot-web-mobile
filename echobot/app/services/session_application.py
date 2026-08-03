@@ -52,15 +52,19 @@ class SessionApplicationService:
         channel_type: str | None = None,
         channel_integration_id: str | None = None,
     ):
-        normalized_role_name = self._require_role(role_name) if role_name else None
-        next_channel_type = channel_type or ""
-        next_channel_integration_id = channel_integration_id or ""
-        if not next_channel_type and not next_channel_integration_id and normalized_role_name:
-            (
-                next_channel_type,
-                next_channel_integration_id,
-            ) = await self._default_channel_binding_for_role(normalized_role_name)
         async with self._runtime.session_binding_lock:
+            normalized_role_name = self._require_role(role_name) if role_name else None
+            next_channel_type = channel_type or ""
+            next_channel_integration_id = channel_integration_id or ""
+            if (
+                not next_channel_type
+                and not next_channel_integration_id
+                and normalized_role_name
+            ):
+                (
+                    next_channel_type,
+                    next_channel_integration_id,
+                ) = await self._default_channel_binding_for_role(normalized_role_name)
             if next_channel_type or next_channel_integration_id:
                 await self._assert_channel_binding_available(
                     channel_type=next_channel_type,
@@ -174,35 +178,68 @@ class SessionApplicationService:
         return await self._runtime.session_service.load_session(session_name)
 
     async def rename_session(self, session_name: str, next_name: str):
-        session = await self._runtime.session_service.rename_session(
-            session_name,
-            next_name,
-        )
-        override_service = self._runtime.session_runtime_override_service
-        try:
-            await asyncio.to_thread(
-                override_service.rename_override,
+        async with self._runtime.session_binding_lock:
+            session = await self._runtime.session_service.rename_session(
                 session_name,
-                session.name,
+                next_name,
             )
-        except BaseException as original_error:
-            rollback_errors: list[Exception] = []
+            override_service = self._runtime.session_runtime_override_service
+            memory_support = getattr(self._runtime.context, "memory_support", None)
+            override_renamed = False
+            memory_renamed = False
             try:
-                await self._runtime.session_service.rename_session(
-                    session.name,
+                await asyncio.to_thread(
+                    override_service.rename_override,
                     session_name,
+                    session.name,
                 )
-            except Exception as error:
-                rollback_errors.append(error)
-            try:
-                await asyncio.to_thread(override_service.flush_policies)
-            except Exception as error:
-                rollback_errors.append(error)
-            if rollback_errors:
-                raise RuntimeError(
-                    "Session rename failed and rollback was incomplete",
-                ) from original_error
-            raise
+                override_renamed = True
+                if memory_support is not None:
+                    await memory_support.rename_session(
+                        session_name,
+                        session.name,
+                        actor_user_id=self._runtime.context.owner_user_id,
+                        reason="session renamed",
+                    )
+                    memory_renamed = True
+            except BaseException as original_error:
+                rollback_errors: list[Exception] = []
+                if memory_renamed:
+                    try:
+                        await memory_support.rename_session(
+                            session.name,
+                            session_name,
+                            actor_user_id=self._runtime.context.owner_user_id,
+                            reason="session rename rolled back",
+                        )
+                    except Exception as error:
+                        rollback_errors.append(error)
+                if override_renamed:
+                    try:
+                        await asyncio.to_thread(
+                            override_service.rename_override,
+                            session.name,
+                            session_name,
+                        )
+                    except Exception as error:
+                        rollback_errors.append(error)
+                try:
+                    await self._runtime.session_service.rename_session(
+                        session.name,
+                        session_name,
+                    )
+                except Exception as error:
+                    rollback_errors.append(error)
+                if not override_renamed:
+                    try:
+                        await asyncio.to_thread(override_service.flush_policies)
+                    except Exception as error:
+                        rollback_errors.append(error)
+                if rollback_errors:
+                    raise RuntimeError(
+                        "Session rename failed and rollback was incomplete",
+                    ) from original_error
+                raise
         await notify_session_runtime_context_changed(
             self._runtime,
             session_name,
@@ -221,8 +258,8 @@ class SessionApplicationService:
         # Role switching historically creates the named Session on first use.
         # Resolve it before conflict validation so that compatibility remains
         # intact without mutating role metadata before the binding check passes.
-        normalized_role_name = self._require_role(role_name)
         async with self._runtime.session_binding_lock:
+            normalized_role_name = self._require_role(role_name)
             session_lock = await self._runtime.session_service.session_lock(session_name)
             async with session_lock:
                 session = await self._set_role_transaction(
@@ -433,10 +470,10 @@ class SessionApplicationService:
         channel_integration_id: str,
     ):
         """Validate and persist one complete Session configuration in one write."""
-        normalized_role_name = self._require_role(role_name)
         next_channel_type = str(channel_type or "").strip()
         next_channel_integration_id = str(channel_integration_id or "").strip()
         async with self._runtime.session_binding_lock:
+            normalized_role_name = self._require_role(role_name)
             await self._runtime.session_service.load_session(session_name)
             await self._assert_channel_binding_available(
                 channel_type=next_channel_type,
@@ -494,7 +531,8 @@ class SessionApplicationService:
         )
 
     async def delete_session(self, session_name: str) -> bool:
-        deleted = await self._runtime.session_service.delete_session(session_name)
+        async with self._runtime.session_binding_lock:
+            deleted = await self._runtime.session_service.delete_session(session_name)
         if deleted:
             await notify_session_runtime_context_changed(
                 self._runtime,

@@ -16,6 +16,7 @@ from ...runtime.bootstrap import RuntimeContext
 from ...tts import TTSService
 from ..auth import TrustedUserConfig, user_storage_key
 from .chat import ChatService
+from .character_profile_application import CharacterProfileApplicationService
 from .character_profiles import CharacterProfileSettingsService
 from .live2d_models import Live2DModelService
 from .llm_models import LLMModelService
@@ -85,10 +86,8 @@ class UserScopedRuntime:
         self.model_profile_lock = AsyncReentrantLock()
         self.model_profile_revision = 0
         self.stage_event_broker: StageEventBrokerProtocol = parent.stage_event_broker
-        self.session_binding_lock = asyncio.Lock()
-        self.session_runtime_override_service = SessionRuntimeOverrideService(
-            policy_path=storage_root / "session_runtime" / "policies.json",
-        )
+        self.session_binding_lock = AsyncReentrantLock()
+        self.session_runtime_override_service = SessionRuntimeOverrideService()
         self.tts_service: TTSService | None = None
         self.asr_service: ASRService | None = None
         self._started = False
@@ -124,19 +123,33 @@ class UserScopedRuntime:
             memory_workspace=self.storage_root / "memory",
             owner_user_id=user_storage_key(self.user_id),
         )
-        self.context = self.parent._context_builder(options)
+        self.context = await asyncio.to_thread(
+            self.parent._context_builder,
+            options,
+        )
+        self.session_runtime_override_service = await asyncio.to_thread(
+            SessionRuntimeOverrideService,
+            policy_path=self.storage_root / "session_runtime" / "policies.json",
+        )
         self.asr_service = self.parent._asr_service_builder(self.context.workspace)
         self.tts_service = self.parent._tts_service_builder(self.context.workspace)
-        composition = build_runtime_composition(
+        composition = await asyncio.to_thread(
+            build_runtime_composition,
             context=self.context,
             storage_root=self.storage_root,
             tts_service=self.tts_service,
             asr_service=self.asr_service,
             model_profile_seed=self.parent.model_profile_service,
             character_profile_seed=self.parent.character_profile_settings_service,
-            session_cleanup=self.session_runtime_override_service.clear_override,
+            session_cleanup=self._clear_session_runtime_state,
+            session_finalizer=self._finalize_session_runtime_state,
+            session_binding_lock=self.session_binding_lock,
         )
         composition.install_on(self)
+        await self.session_service.reconcile_pending_deletions()
+        character_application = CharacterProfileApplicationService(self)
+        await character_application.reconcile_pending_mutations()
+        await character_application.reconcile_pending_deletions()
         self.context.coordinator.set_turn_runtime_resolver(
             lambda session_name, role_name: resolve_session_turn_runtime(
                 self,
@@ -147,6 +160,27 @@ class UserScopedRuntime:
         await composition.initialize_speech()
         await self.apply_active_model_profile()
         self._started = True
+
+    async def _clear_session_runtime_state(self, session_name: str) -> None:
+        if self.context is None or self.context.memory_support is None:
+            return
+        await self.context.memory_support.delete_session(
+            session_name,
+            actor_user_id=self.context.owner_user_id,
+            reason="session deleted",
+        )
+
+    async def _finalize_session_runtime_state(self, session_name: str) -> None:
+        await asyncio.to_thread(
+            self.session_runtime_override_service.clear_override,
+            session_name,
+        )
+        if self.context is None or self.context.memory_support is None:
+            return
+        await self.context.memory_support.set_session_privacy_mode(
+            session_name,
+            enabled=False,
+        )
 
     async def stop(self) -> None:
         if not self._started:

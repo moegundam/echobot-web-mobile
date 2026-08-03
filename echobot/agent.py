@@ -547,7 +547,7 @@ class AgentCore:
                 compressed_summary,
             )
             if summary_message:
-                messages.append(LLMMessage(role="system", content=summary_message))
+                messages.append(LLMMessage(role="user", content=summary_message))
 
         for content in transient_system_messages or []:
             if content.strip():
