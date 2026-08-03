@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from echobot.mcp import MCPMaintenancePolicy
 from echobot.mcp import MCPProfileRepository
 from echobot.runtime.bootstrap import RuntimeOptions, build_runtime_context
 
@@ -103,6 +104,43 @@ class MCPRuntimeWiringTests(unittest.IsolatedAsyncioTestCase):
             try:
                 self.assertIsNotNone(context.mcp_manager)
                 self.assertIsNone(context.tool_registry_factory("demo", False))
+            finally:
+                await context.close_runtime_stores()
+
+    async def test_runtime_uses_fail_closed_mcp_maintenance_env_defaults(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.dict(
+                os.environ,
+                {
+                    "ECHOBOT_MCP_MAINTENANCE_ENABLED": "maybe",
+                    "ECHOBOT_MCP_MAINTENANCE_HTTP_SCOPE": "internet",
+                    "ECHOBOT_MCP_MAINTENANCE_STDIO_ENABLED": "sometimes",
+                },
+                clear=True,
+            ):
+                context = build_runtime_context(
+                    RuntimeOptions(
+                        workspace=Path(temp_dir),
+                        allow_unconfigured_llm=True,
+                        no_memory=True,
+                        no_skills=True,
+                        no_heartbeat=True,
+                    ),
+                    load_session_state=False,
+                )
+            try:
+                manager = context.mcp_manager
+                self.assertIsNotNone(manager)
+                client_factory = getattr(manager, "_client_factory")
+                policy = getattr(client_factory, "_maintenance_policy")
+                self.assertEqual(
+                    policy,
+                    MCPMaintenancePolicy(
+                        enabled=False,
+                        http_scope="private",
+                        stdio_enabled=False,
+                    ),
+                )
             finally:
                 await context.close_runtime_stores()
 

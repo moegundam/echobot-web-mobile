@@ -18,6 +18,7 @@ from ...speech_assets import (
     safe_extract_tar,
     write_download_metadata,
 )
+from ...speech_policy import LocalSpeechProvider, speech_model_download_allowed
 from ..models import ProviderStatusSnapshot, TranscriptionResult
 from ..sherpa import load_sherpa_module, sherpa_dependency_error_message
 from .base import ASRProvider
@@ -26,6 +27,9 @@ from .base import ASRProvider
 DEFAULT_SENSE_VOICE_MODEL_URL = (
     "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
     "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09.tar.bz2"
+)
+DEFAULT_SENSE_VOICE_MODEL_SHA256 = (
+    "7305f7905bfcf77fa0b39388a313f3da35c68d971661a65475b56fb2162c8e63"
 )
 
 
@@ -45,6 +49,7 @@ class SenseVoiceModelPaths:
 @dataclass(slots=True, frozen=True)
 class SenseVoiceDownloadSettings:
     model_url: str
+    expected_sha256: str
     timeout_seconds: float
     allow_private_download: bool
 
@@ -56,6 +61,7 @@ class SenseVoiceModelManager:
         *,
         model_root_dir: Path | None = None,
         model_url: str = DEFAULT_SENSE_VOICE_MODEL_URL,
+        model_sha256: str = DEFAULT_SENSE_VOICE_MODEL_SHA256,
         timeout_seconds: float = 600.0,
         allow_private_download: bool = False,
     ) -> None:
@@ -69,6 +75,7 @@ class SenseVoiceModelManager:
         )
         self._settings = SenseVoiceDownloadSettings(
             model_url=model_url,
+            expected_sha256=model_sha256,
             timeout_seconds=timeout_seconds,
             allow_private_download=allow_private_download,
         )
@@ -109,12 +116,13 @@ class SenseVoiceModelManager:
             extract_dir = temp_root / "extract"
             extract_dir.mkdir(parents=True, exist_ok=True)
 
-            download_file(
+            artifact = download_file(
                 self._settings.model_url,
                 archive_path,
                 timeout_seconds=self._settings.timeout_seconds,
                 allow_private=self._settings.allow_private_download,
                 progress_label="SenseVoice ASR model",
+                expected_sha256=self._settings.expected_sha256,
             )
             with tarfile.open(archive_path, "r:*") as archive:
                 safe_extract_tar(archive, extract_dir)
@@ -130,7 +138,7 @@ class SenseVoiceModelManager:
             write_download_metadata(
                 temp_install_dir / "metadata.json",
                 name="sherpa-sense-voice",
-                source_url=self._settings.model_url,
+                artifact=artifact,
             )
             replace_directory(temp_install_dir, self._paths.root_dir)
 
@@ -155,9 +163,10 @@ class SenseVoiceModelManager:
             yield
 
 
-class SherpaSenseVoiceASRProvider(ASRProvider):
+class SherpaSenseVoiceASRProvider(ASRProvider, LocalSpeechProvider):
     name = "sherpa-sense-voice"
     label = "Sherpa SenseVoice"
+    local_execution = True
 
     def __init__(
         self,
@@ -171,6 +180,7 @@ class SherpaSenseVoiceASRProvider(ASRProvider):
         language: str = "auto",
         use_itn: bool = False,
         model_url: str = DEFAULT_SENSE_VOICE_MODEL_URL,
+        model_sha256: str = DEFAULT_SENSE_VOICE_MODEL_SHA256,
         download_timeout_seconds: float = 600.0,
         allow_private_download: bool = False,
     ) -> None:
@@ -184,6 +194,7 @@ class SherpaSenseVoiceASRProvider(ASRProvider):
             workspace,
             model_root_dir=model_root_dir,
             model_url=model_url,
+            model_sha256=model_sha256,
             timeout_seconds=download_timeout_seconds,
             allow_private_download=allow_private_download,
         )
@@ -239,6 +250,8 @@ class SherpaSenseVoiceASRProvider(ASRProvider):
             if self._dependency_error is not None:
                 return
             if self._state.state == "ready":
+                return
+            if not speech_model_download_allowed():
                 return
             if not self._auto_download:
                 return

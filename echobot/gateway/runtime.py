@@ -16,13 +16,21 @@ from ..runtime.scheduled_tasks import (
     build_heartbeat_executor as build_shared_heartbeat_executor,
 )
 from ..runtime.bootstrap import RuntimeContext
+from ..orchestration import ConversationTurnRuntime
+from ..session_policy import SessionExecutionPolicy
 from ..runtime.session_service import SessionLifecycleService
+from ..scheduling.heartbeat import (
+    HeartbeatRuntimeContext,
+    current_heartbeat_runtime,
+)
 from ..turn_inputs import (
     has_file_processing_capability,
     resolve_attachment_files,
     resolve_file_attachment_route_mode,
 )
 from .delivery import DeliveryStore
+from .egress_policy import stamp_outbound_policy
+from .inbound_scope import is_trusted_shared_session_request
 from .route_sessions import RouteSessionStore
 from .session_service import GatewaySessionService
 
@@ -32,6 +40,15 @@ logger = logging.getLogger(__name__)
 
 StageEventPublisher = Callable[[str, OutboundMessage], Awaitable[None]]
 RuntimeContextChangeNotifier = Callable[[str, str], Awaitable[None]]
+ScheduledTurnRuntimeResolver = Callable[
+    [str],
+    Awaitable[ConversationTurnRuntime],
+]
+SessionPolicyResolver = Callable[
+    [str],
+    Awaitable[SessionExecutionPolicy],
+]
+SessionLifecycleResolver = Callable[[str], Awaitable[int]]
 
 
 class GatewayRuntime:
@@ -47,6 +64,10 @@ class GatewayRuntime:
         runtime_for_user: Callable[[str], Awaitable[Any]] | None = None,
         stage_event_publisher: StageEventPublisher | None = None,
         runtime_context_change_notifier: RuntimeContextChangeNotifier | None = None,
+        scheduled_turn_runtime_resolver: ScheduledTurnRuntimeResolver | None = None,
+        session_policy_resolver: SessionPolicyResolver | None = None,
+        session_lifecycle_resolver: SessionLifecycleResolver | None = None,
+        policy_scope_id: str = "",
     ) -> None:
         self._context = context
         self._bus = bus
@@ -75,6 +96,12 @@ class GatewayRuntime:
         self._runtime_for_user = runtime_for_user
         self._stage_event_publisher = stage_event_publisher
         self._runtime_context_change_notifier = runtime_context_change_notifier
+        self._scheduled_turn_runtime_resolver = scheduled_turn_runtime_resolver
+        self._session_policy_resolver = session_policy_resolver
+        self._session_lifecycle_resolver = (
+            session_lifecycle_resolver or self._context_lifecycle_generation
+        )
+        self._policy_scope_id = str(policy_scope_id or "").strip()
         self._scoped_gateways: dict[str, GatewayRuntime] = {}
         self._scoped_gateways_guard = asyncio.Lock()
 
@@ -85,6 +112,9 @@ class GatewayRuntime:
                 self._build_heartbeat_executor()
             )
             self._context.heartbeat_service.on_notify = self._notify_latest
+            self._context.heartbeat_service.runtime_resolver = (
+                self._resolve_heartbeat_runtime
+            )
 
         await self._context.cron_service.start()
         if self._context.heartbeat_service is not None:
@@ -144,12 +174,16 @@ class GatewayRuntime:
                     delete_session_name,
                 )
             if parse_route_session_command(message.text) is not None:
-                await self._bus.publish_outbound(
+                current_route_session = (
+                    await self._session_service.current_route_session(route_key)
+                )
+                await self._publish_external_outbound(
+                    current_route_session.session_name,
                     OutboundMessage(
                         address=message.address,
                         text=command_result.text,
                         metadata=dict(message.metadata),
-                    )
+                    ),
                 )
                 return
             await self._session_service.remember_delivery_target(
@@ -353,10 +387,31 @@ class GatewayRuntime:
             self._context.session_runner,
             self._context.coordinator,
             self._notify_schedule,
+            turn_runtime_resolver=self._scheduled_turn_runtime_resolver,
+            owner_user_id=self._context.owner_user_id,
         )
 
     def _build_heartbeat_executor(self):
-        return build_shared_heartbeat_executor(self._context.session_runner)
+        return build_shared_heartbeat_executor(
+            self._context.session_runner,
+            owner_user_id=self._context.owner_user_id,
+        )
+
+    async def _resolve_heartbeat_runtime(
+        self,
+    ) -> HeartbeatRuntimeContext | None:
+        if self._scheduled_turn_runtime_resolver is None:
+            return None
+        session_name = await self._session_service.get_latest_session_name()
+        if not session_name:
+            session_name = await self._session_service.get_current_session_name()
+        if not session_name:
+            return None
+        turn_runtime = await self._scheduled_turn_runtime_resolver(session_name)
+        return HeartbeatRuntimeContext(
+            session_name=session_name,
+            turn_runtime=turn_runtime,
+        )
 
     async def _notify_session(
         self,
@@ -365,6 +420,7 @@ class GatewayRuntime:
         *,
         kind: str,
         title: str,
+        minimum_policy: SessionExecutionPolicy | None = None,
     ) -> None:
         target = await self._session_service.get_session_target(session_name)
         await self._publish_notification(
@@ -372,6 +428,8 @@ class GatewayRuntime:
             content,
             kind=kind,
             title=title,
+            session_name=session_name,
+            minimum_policy=minimum_policy,
         )
 
     async def _publish_session_response(
@@ -405,12 +463,98 @@ class GatewayRuntime:
         outbound: OutboundMessage,
         *,
         stage_session_name: str | None = None,
+        minimum_policy: SessionExecutionPolicy | None = None,
     ) -> None:
         await self._publish_stage_event(
             stage_session_name or session_name,
             outbound,
         )
+        await self._publish_external_outbound(
+            session_name,
+            outbound,
+            minimum_policy=minimum_policy,
+        )
+
+    async def _publish_external_outbound(
+        self,
+        session_name: str,
+        outbound: OutboundMessage,
+        *,
+        minimum_policy: SessionExecutionPolicy | None = None,
+    ) -> bool:
+        lifecycle_generation = await self._active_lifecycle_generation(session_name)
+        if lifecycle_generation is None:
+            return False
+        policy = await self._effective_session_policy(
+            session_name,
+            minimum_policy=minimum_policy,
+        )
+        if policy.privacy_mode:
+            logger.info(
+                "Privacy Mode suppressed external gateway delivery for session %s",
+                session_name,
+            )
+            return False
+        current_generation = await self._active_lifecycle_generation(session_name)
+        if current_generation != lifecycle_generation:
+            logger.info(
+                "Session lifecycle changed before gateway queueing for %s",
+                session_name,
+            )
+            return False
+        stamp_outbound_policy(
+            outbound,
+            session_name=session_name,
+            scope_id=self._policy_scope_id,
+            policy=policy,
+            lifecycle_generation=lifecycle_generation,
+        )
         await self._bus.publish_outbound(outbound)
+        return True
+
+    async def _effective_session_policy(
+        self,
+        session_name: str,
+        *,
+        minimum_policy: SessionExecutionPolicy | None = None,
+    ) -> SessionExecutionPolicy:
+        current_policy = SessionExecutionPolicy(privacy_mode=True)
+        if self._session_policy_resolver is not None:
+            try:
+                current_policy = await self._session_policy_resolver(session_name)
+            except Exception:
+                logger.exception(
+                    "Failed to resolve gateway Session policy for %s",
+                    session_name,
+                )
+                current_policy = SessionExecutionPolicy(privacy_mode=True)
+        if minimum_policy is None:
+            return current_policy
+        return current_policy.strictest(minimum_policy)
+
+    async def _active_lifecycle_generation(
+        self,
+        session_name: str,
+    ) -> int | None:
+        try:
+            generation = await self._session_lifecycle_resolver(session_name)
+        except Exception:
+            logger.exception(
+                "Failed to resolve gateway Session lifecycle for %s",
+                session_name,
+            )
+            return None
+        if isinstance(generation, bool) or not isinstance(generation, int):
+            return None
+        return generation if generation >= 0 else None
+
+    async def _context_lifecycle_generation(self, session_name: str) -> int:
+        deleted, generation = await self._context.coordinator.session_deletion_state(
+            session_name,
+        )
+        if deleted:
+            raise RuntimeError(f"Session is deleted: {session_name}")
+        return int(generation)
 
     async def _publish_stage_event(
         self,
@@ -443,6 +587,16 @@ class GatewayRuntime:
             )
 
     async def _notify_latest(self, content: MessageContent) -> None:
+        heartbeat_runtime = current_heartbeat_runtime()
+        if heartbeat_runtime is not None:
+            await self._notify_session(
+                heartbeat_runtime.session_name,
+                content,
+                kind="heartbeat",
+                title="Periodic check-in",
+                minimum_policy=heartbeat_runtime.turn_runtime.policy,
+            )
+            return
         target = await self._session_service.get_latest_target()
         await self._publish_notification(
             target,
@@ -458,6 +612,8 @@ class GatewayRuntime:
         *,
         kind: str,
         title: str,
+        session_name: str = "",
+        minimum_policy: SessionExecutionPolicy | None = None,
     ) -> None:
         if target is None:
             logger.info("[%s] %s", kind, title)
@@ -469,12 +625,20 @@ class GatewayRuntime:
         metadata["scheduled"] = True
         metadata["schedule_kind"] = kind
         metadata["schedule_title"] = title
-        await self._bus.publish_outbound(
-            OutboundMessage(
-                address=target.address,
-                content=content,
-                metadata=metadata,
+        outbound = OutboundMessage(
+            address=target.address,
+            content=content,
+            metadata=metadata,
+        )
+        if session_name:
+            await self._publish_external_outbound(
+                session_name,
+                outbound,
+                minimum_policy=minimum_policy,
             )
+            return
+        logger.warning(
+            "Suppressed external notification without a Session policy boundary",
         )
 
     async def _notify_schedule(
@@ -483,12 +647,14 @@ class GatewayRuntime:
         kind: str,
         title: str,
         content: MessageContent,
+        policy: SessionExecutionPolicy,
     ) -> None:
         await self._notify_session(
             session_name,
             content,
             kind=kind,
             title=title,
+            minimum_policy=policy,
         )
 
     async def _resolve_effective_route_mode(
@@ -576,12 +742,28 @@ class GatewayRuntime:
                     "notify_session_runtime_context_changed",
                     self._runtime_context_change_notifier,
                 ),
+                scheduled_turn_runtime_resolver=getattr(
+                    runtime,
+                    "resolve_scheduled_turn_runtime",
+                    None,
+                ),
+                session_policy_resolver=getattr(
+                    runtime,
+                    "resolve_session_execution_policy",
+                    None,
+                ),
+                session_lifecycle_resolver=getattr(
+                    runtime,
+                    "resolve_session_lifecycle_generation",
+                    None,
+                ),
+                policy_scope_id=user_id,
             )
             self._scoped_gateways[user_id] = gateway
             return gateway
 
     async def _message_targets_shared_session(self, message: InboundMessage) -> bool:
-        if str(message.metadata.get("session_name") or "").strip():
+        if is_trusted_shared_session_request(message.metadata):
             return True
         bound_session = await self._session_service.bound_session_for_channel(
             channel_type=message.address.channel,

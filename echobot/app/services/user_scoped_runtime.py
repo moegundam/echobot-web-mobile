@@ -26,7 +26,14 @@ from .runtime_context_events import notify_session_runtime_context_changed
 from .runtime_model_services import active_runtime_profile
 from .runtime_profile_applier import RuntimeProfileApplier
 from .session_runtime_overrides import SessionRuntimeOverrideService
-from .session_turn_runtime import resolve_session_turn_runtime
+from .session_execution_policy import (
+    resolve_session_lifecycle_generation as resolve_runtime_session_lifecycle_generation,
+    resolve_session_execution_policy as resolve_runtime_session_execution_policy,
+)
+from .session_turn_runtime import (
+    resolve_scheduled_turn_runtime,
+    resolve_session_turn_runtime,
+)
 from .stage_events import StageEventBrokerProtocol
 from .voice_models import VoiceModelService
 from .web_console import WebConsoleService
@@ -182,6 +189,22 @@ class UserScopedRuntime:
         self._started = False
         if failures:
             raise UserScopedRuntimeStopError(failures)
+
+    async def resolve_scheduled_turn_runtime(self, session_name: str):
+        return await resolve_scheduled_turn_runtime(self, session_name)
+
+    async def resolve_session_execution_policy(self, session_name: str):
+        _resolved_name, policy = await resolve_runtime_session_execution_policy(
+            self,
+            session_name,
+        )
+        return policy
+
+    async def resolve_session_lifecycle_generation(self, session_name: str):
+        return await resolve_runtime_session_lifecycle_generation(
+            self,
+            session_name,
+        )
 
     def channel_status(self) -> dict[str, dict[str, bool]]:
         return self.parent.channel_status()

@@ -8,7 +8,7 @@ from ...orchestration import (
     role_name_from_metadata,
     route_mode_from_metadata,
 )
-from ...runtime.session_policy import SessionExecutionPolicy
+from ...session_policy import SessionExecutionPolicy
 from ..schemas import SessionCharacterRuntimeModel, SessionRuntimeContextResponse
 from ..session_metadata import channel_integration_id_from_metadata
 from .channel_owner_scope import channel_owner_scope

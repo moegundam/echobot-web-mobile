@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from ...atomic_files import atomic_write_text
-from ...runtime.session_policy import SessionExecutionPolicy
+from ...session_policy import SessionExecutionPolicy
 from ...runtime.sessions import normalize_session_name
 
 
@@ -58,6 +58,20 @@ class SessionRuntimeOverrideService:
             elif not self._policy_store_valid:
                 override["privacy_mode"] = True
             return override
+
+    def get_policy(self, session_name: str) -> SessionExecutionPolicy:
+        """Return durable security policy without exposing live UI state."""
+        normalized_session_name = normalize_session_name(session_name)
+        with self._lock:
+            snapshot = self._policy_snapshots.get(normalized_session_name)
+            if snapshot is not None:
+                return SessionExecutionPolicy.from_snapshot(
+                    snapshot,
+                    fail_closed=True,
+                )
+            if not self._policy_store_valid:
+                return SessionExecutionPolicy(privacy_mode=True)
+            return SessionExecutionPolicy()
 
     def clear_override(self, session_name: str) -> None:
         normalized_session_name = normalize_session_name(session_name)

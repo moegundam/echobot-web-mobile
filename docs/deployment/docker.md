@@ -135,6 +135,15 @@ Compose 預設包含：
 
 如果要給手機或外部網路使用，請讓 Cloudflare Tunnel / Caddy 連到 loopback ingress `127.0.0.1:8080` 並提供 HTTPS，不要直接 publish app port 或匿名暴露到公網。
 
+語音與 MCP 的 container 預設同樣 fail closed：
+
+- Kokoro、SenseVoice、Silero 自動下載預設關閉；先把已驗證資產預載到 `echobot_data`，或在單次維護時段明確開啟並保留 SHA-256。
+- Session Privacy Mode 下，語音 provider、排程、Open WebUI 與 Gateway 外送都使用同一份 Session policy。
+- `ECHOBOT_MCP_MAINTENANCE_ENABLED=false` 是預設。即使啟用，HTTP scope 與 stdio allowlist 仍會限制實際 transport。
+- 無法解析 Session policy 的 queued outbound 不會送到平台 adapter。
+
+完整設定見 [Session Privacy Enforcement PR4.2](../implementation/privacy-speech-mcp-gateway-pr4-2-2026-08-03.md)。
+
 ### 維護命令
 
 ```shell
@@ -307,6 +316,15 @@ Compose includes:
 - named volume `echobot_data:/app/.echobot`
 
 For mobile or internet access, point Cloudflare Tunnel / Caddy at the loopback ingress `127.0.0.1:8080` and provide HTTPS. Do not publish the app port or expose it anonymously.
+
+Speech and MCP container defaults also fail closed:
+
+- Kokoro, SenseVoice, and Silero automatic downloads are disabled. Preload verified assets into `echobot_data`, or explicitly enable one maintenance-window download while keeping SHA-256 verification.
+- Session Privacy Mode applies the same Session policy to speech providers, schedules, Open WebUI, and Gateway delivery.
+- `ECHOBOT_MCP_MAINTENANCE_ENABLED=false` is the default. Enabling it still leaves HTTP scope and the stdio allowlist enforced at the transport.
+- Queued outbound with an unresolved Session policy never reaches a platform adapter.
+
+See [Session Privacy Enforcement PR4.2](../implementation/privacy-speech-mcp-gateway-pr4-2-2026-08-03.md) for the complete configuration.
 
 ### Maintenance Commands
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import hashlib
 import socket
 import tempfile
 import unittest
@@ -48,6 +49,57 @@ class FakeOpener:
 
 
 class SpeechAssetsTests(unittest.TestCase):
+    def test_download_file_verifies_expected_sha256(self) -> None:
+        payload = b"verified-model"
+        response = FakeDownloadResponse([payload, b""])
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            destination = Path(temp_dir) / "model.bin"
+            with (
+                patch(
+                    "echobot.network.http.build_opener",
+                    return_value=FakeOpener(response),
+                ),
+                patch(
+                    "echobot.network.http._hostname_resolves_to_private_address",
+                    return_value=False,
+                ),
+            ):
+                artifact = speech_assets.download_file(
+                    "https://example.com/model.bin",
+                    destination,
+                    timeout_seconds=1.0,
+                    expected_sha256=hashlib.sha256(payload).hexdigest(),
+                )
+
+            self.assertEqual(payload, destination.read_bytes())
+            self.assertEqual(hashlib.sha256(payload).hexdigest(), artifact.sha256)
+
+    def test_download_file_removes_checksum_mismatch(self) -> None:
+        response = FakeDownloadResponse([b"tampered", b""])
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            destination = Path(temp_dir) / "model.bin"
+            with (
+                patch(
+                    "echobot.network.http.build_opener",
+                    return_value=FakeOpener(response),
+                ),
+                patch(
+                    "echobot.network.http._hostname_resolves_to_private_address",
+                    return_value=False,
+                ),
+                self.assertRaisesRegex(ValueError, "SHA-256"),
+            ):
+                speech_assets.download_file(
+                    "https://example.com/model.bin",
+                    destination,
+                    timeout_seconds=1.0,
+                    expected_sha256="0" * 64,
+                )
+
+            self.assertFalse(destination.exists())
+
     def test_redirect_handler_rejects_private_network_destination(self) -> None:
         handler = ValidatedRedirectHandler(allow_private=False)
 

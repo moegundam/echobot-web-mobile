@@ -28,7 +28,7 @@
 | 5 | Session-centered runtime | 以 Session 為核心，把角色、模型、語音、Live2D、通訊入口與 conversation state 串起來 |
 | 6 | 三語 i18n | 英文、繁體中文、簡體中文切換，涵蓋主要靜態與動態 UI |
 | 7 | 裝置/顯示模式 | 加入自動、手機、平板、桌面/密集等模式，修正不同螢幕尺寸的操作版面 |
-| 8 | Trusted-user namespace | Cloudflare Access / reverse proxy trusted header 模式與 `.echobot/users/<user_id>` 隔離 |
+| 8 | Trusted-user / Session security | Cloudflare Access namespace、持久 Session Privacy Mode、語音/排程/MCP/Gateway fail-closed policy |
 | 9 | Stage Event Broker | user/session scoped SSE event broker，支援字幕、emotion、expression、motion 與 Stage replay |
 | 10 | Runtime profiles | LLM、Voice、Live2D 分頁管理，角色可綁定完整互動配置並匯入/匯出 package |
 | 11 | Channel gateways | Telegram/Discord 設定、smoke、stage target projection 與 deterministic `/ping` 驗證入口 |
@@ -228,6 +228,7 @@ python -m echobot app --host 127.0.0.1 --port 8001
 - [`docs/architecture/modular-api-review-2026-07-20.md`](./docs/architecture/modular-api-review-2026-07-20.md)
 - [`docs/architecture/stage-event-broker.md`](./docs/architecture/stage-event-broker.md)
 - [`docs/database/session-store-backends.md`](./docs/database/session-store-backends.md)
+- [`docs/implementation/privacy-speech-mcp-gateway-pr4-2-2026-08-03.md`](./docs/implementation/privacy-speech-mcp-gateway-pr4-2-2026-08-03.md)
 
 Runtime foundation 目前提供 bounded user-runtime/cache、revisioned runtime context、`ETag`/`304`、JSONL/SQLite Session repository 與 migration/export。Stage 使用 memory broker 時只允許單 worker；多 worker 必須明確選 Redis，設定錯誤不會靜默退回 memory。
 
@@ -243,6 +244,7 @@ Runtime foundation 目前提供 bounded user-runtime/cache、revisioned runtime 
 - Telegram / Discord 有歷史維護者 smoke，Voice TTS/ASR 與 Open WebUI bridge 有本機/歷史整合證據；這些不等於目前部署的 fresh external acceptance。
 - Console/Admin UX 已補強：route mode 不再顯示 raw enum、Messenger 讀取場次 route mode、Stage/Messenger 補跨頁導覽、Open WebUI/Channels 顯示可重跑入口與平台實測狀態。
 - 公開前安全預設已調整為 `ECHOBOT_SHELL_SAFETY_MODE=workspace-write`。
+- Session Privacy Mode 已延伸到 ASR/TTS/VAD、cron/heartbeat、Open WebUI 與外部 Gateway；外送在排隊前及平台 adapter `send()` 前各檢查一次，MCP maintenance 與語音模型下載預設關閉。
 - Compose 已使用 loopback Nginx ingress，app port 只在容器網路內可見；ingress 先執行 request-size、rate 與 stream connection 限制，並以 Docker DNS 動態重解析 app 位址與 HTTP live healthcheck 驗證實際服務。
 - Runtime/dev dependencies 使用 hash-enforced lock；CI 對 Python dependencies、EchoBot app image 與 Nginx ingress image 分別保存 SBOM/Trivy evidence，並為 app image 產生 provenance/attestation。是否完成發布仍以當次 GitHub Actions 為準。
 
@@ -282,14 +284,15 @@ LLM_MODEL=your-model-name
 LLM_BASE_URL=https://your-provider.example/v1
 ```
 
-第一次只驗證文字對話時，可先關閉語音模型自動下載，避免第一次啟動額外下載資源：
+語音模型自動下載預設關閉，文字對話第一次啟動不會額外抓取 Kokoro、SenseVoice 或 Silero：
 
 ```text
+ECHOBOT_TTS_KOKORO_AUTO_DOWNLOAD=false
 ECHOBOT_ASR_SHERPA_AUTO_DOWNLOAD=false
 ECHOBOT_VAD_SILERO_AUTO_DOWNLOAD=false
 ```
 
-需要本機 ASR/VAD 時再明確開啟並預留下載時間與磁碟空間。這兩個設定不會停用外部 OpenAI-compatible 語音 provider。
+需要本機模型時，建議先依 `.env.example` 的 SHA-256 在維護時段預載；若明確開啟下載，也要預留時間與磁碟空間。這些設定不會停用外部 OpenAI-compatible 語音 provider。
 
 本地模型、遠端私有模型服務與 API key 請在自己的 `.env` 或 secret manager 中設定，不要把實際主機、tailnet IP、模型清單或 key 放進公開 repo。
 

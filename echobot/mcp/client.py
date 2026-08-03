@@ -23,8 +23,9 @@ from mcp.client.stdio import get_default_environment, stdio_client
 from mcp.client.streamable_http import httpx2, streamable_http_client
 import httpcore2
 
-from ..network import validate_http_url
+from ..network import is_trusted_private_address, validate_http_url
 from ..secrets import SecretStore, SecretStoreError
+from .maintenance_policy import MCPMaintenancePolicy
 from .models import (
     MAX_MCP_TOOL_COUNT,
     MCPDiscoveredTool,
@@ -51,6 +52,7 @@ _MCP_CLIENT_ERROR_CODES = frozenset(
         "discovery_invalid",
         "discovery_limit_exceeded",
         "http_url_rejected",
+        "maintenance_disabled",
         "output_too_large",
         "profile_disabled",
         "request_timeout",
@@ -110,12 +112,22 @@ class MCPClientFactoryProtocol(Protocol):
     def connect(
         self,
         profile: MCPServerProfile,
+        *,
+        maintenance: bool = False,
     ) -> AbstractAsyncContextManager[MCPClientProtocol]:
         """Connect to one configured MCP server."""
+
+    def check_maintenance_access(
+        self,
+        profile: MCPServerProfile,
+    ) -> None:
+        """Validate maintenance-time transport access without opening a connection."""
 
     async def list_tools(
         self,
         profile: MCPServerProfile,
+        *,
+        maintenance: bool = False,
     ) -> tuple[MCPDiscoveredTool, ...]:
         """Discover every tool page from one MCP server."""
 
@@ -138,6 +150,7 @@ class OfficialMCPClientFactory:
         allow_private_network: bool,
         stdio_workspace: Path,
         allowed_stdio_commands: Iterable[Path],
+        maintenance_policy: MCPMaintenancePolicy | None = None,
     ) -> None:
         self._secret_store = secret_store
         self._allow_private_network = bool(allow_private_network)
@@ -145,19 +158,52 @@ class OfficialMCPClientFactory:
         self._allowed_stdio_commands = frozenset(
             _resolve_allowed_command(command) for command in allowed_stdio_commands
         )
+        self._maintenance_policy = maintenance_policy or MCPMaintenancePolicy()
+
+    def check_maintenance_access(
+        self,
+        profile: MCPServerProfile,
+    ) -> None:
+        if not self._maintenance_policy.enabled:
+            raise MCPClientError("maintenance_disabled")
+        try:
+            if profile.transport == "streamable_http":
+                self._validate_maintenance_http_url(profile.url)
+                return
+            if profile.transport == "stdio":
+                if not self._maintenance_policy.stdio_enabled:
+                    raise MCPClientError("maintenance_disabled")
+                self._validated_stdio_command(profile.command)
+                self._validated_stdio_cwd(profile.cwd)
+                return
+            raise MCPClientError("transport_not_supported")
+        except MCPClientError:
+            raise
+        except ValueError:
+            raise MCPClientError("http_url_rejected") from None
+        except Exception:
+            raise MCPClientError("http_url_rejected") from None
 
     @asynccontextmanager
     async def connect(
         self,
         profile: MCPServerProfile,
+        *,
+        maintenance: bool = False,
     ) -> AsyncIterator[MCPClientProtocol]:
         """Open one profile without exposing transport implementation details."""
         if not profile.enabled:
             raise MCPClientError("profile_disabled")
+        if maintenance:
+            self.check_maintenance_access(profile)
 
         secret = await asyncio.to_thread(self._resolve_secret, profile)
         if profile.transport == "streamable_http":
-            async with self._connect_streamable_http(profile, secret) as client:
+            async with self._connect_streamable_http(
+                profile,
+                secret,
+                maintenance=maintenance,
+            ) as client:
                 yield client
             return
         if profile.transport == "stdio":
@@ -169,6 +215,8 @@ class OfficialMCPClientFactory:
     async def list_tools(
         self,
         profile: MCPServerProfile,
+        *,
+        maintenance: bool = False,
     ) -> tuple[MCPDiscoveredTool, ...]:
         """Fetch every tool page, with bounded pagination and strict schemas."""
         discovered: list[MCPDiscoveredTool] = []
@@ -178,7 +226,7 @@ class OfficialMCPClientFactory:
 
         try:
             async with asyncio.timeout(profile.timeout_seconds):
-                async with self.connect(profile) as client:
+                async with self.connect(profile, maintenance=maintenance) as client:
                     page_count = 0
                     while True:
                         page_count += 1
@@ -265,20 +313,29 @@ class OfficialMCPClientFactory:
         self,
         profile: MCPServerProfile,
         secret: str | None,
+        *,
+        maintenance: bool,
     ) -> AsyncIterator[MCPClientProtocol]:
         try:
-            url = await asyncio.to_thread(
-                validate_http_url,
-                profile.url,
-                field_name="MCP server URL",
-                allow_private=self._allow_private_network,
+            validator = (
+                self._validate_maintenance_http_url
+                if maintenance
+                else self._validate_runtime_http_url
             )
+            url = await asyncio.to_thread(validator, profile.url)
         except ValueError:
             raise MCPClientError("http_url_rejected") from None
         except Exception:
             raise MCPClientError("http_url_rejected") from None
 
         headers = {"Authorization": f"Bearer {secret}"} if secret else None
+        require_private = bool(
+            maintenance and self._maintenance_policy.http_scope == "private"
+        )
+        allow_private = (
+            require_private
+            or (not maintenance and self._allow_private_network)
+        )
         try:
             async with httpx2.AsyncClient(
                 headers=headers,
@@ -286,7 +343,8 @@ class OfficialMCPClientFactory:
                 follow_redirects=False,
                 trust_env=False,
                 transport=_PinnedAsyncHTTPTransport(
-                    allow_private=self._allow_private_network,
+                    allow_private=allow_private,
+                    require_private=require_private,
                     max_response_bytes=MAX_MCP_WIRE_RESPONSE_BYTES,
                 ),
             ) as http_client:
@@ -380,6 +438,27 @@ class OfficialMCPClientFactory:
             raise MCPClientError("stdio_cwd_rejected") from None
         return cwd
 
+    def _validate_runtime_http_url(self, raw_url: str) -> str:
+        return validate_http_url(
+            raw_url,
+            field_name="MCP server URL",
+            allow_private=self._allow_private_network,
+        )
+
+    def _validate_maintenance_http_url(self, raw_url: str) -> str:
+        if self._maintenance_policy.http_scope == "public":
+            return validate_http_url(
+                raw_url,
+                field_name="MCP server URL",
+                allow_private=False,
+            )
+        return validate_http_url(
+            raw_url,
+            field_name="MCP server URL",
+            allow_private=True,
+            require_private=True,
+        )
+
 
 def _resolve_allowed_command(value: Path) -> Path:
     command = Path(value)
@@ -391,7 +470,13 @@ def _resolve_allowed_command(value: Path) -> Path:
 class _PinnedAsyncHTTPTransport(httpx2.AsyncHTTPTransport):
     """Resolve and validate the destination again at the actual TCP connect."""
 
-    def __init__(self, *, allow_private: bool, max_response_bytes: int) -> None:
+    def __init__(
+        self,
+        *,
+        allow_private: bool,
+        require_private: bool = False,
+        max_response_bytes: int,
+    ) -> None:
         super().__init__(trust_env=False, retries=0)
         self._max_response_bytes = max(int(max_response_bytes), 1)
         ssl_context = self._pool._ssl_context
@@ -403,7 +488,10 @@ class _PinnedAsyncHTTPTransport(httpx2.AsyncHTTPTransport):
             http1=True,
             http2=False,
             retries=0,
-            network_backend=_PinnedNetworkBackend(allow_private=allow_private),
+            network_backend=_PinnedNetworkBackend(
+                allow_private=allow_private,
+                require_private=require_private,
+            ),
         )
 
     async def handle_async_request(self, request):
@@ -442,8 +530,14 @@ class _BoundedAsyncByteStream(httpx2.AsyncByteStream):
 
 
 class _PinnedNetworkBackend(httpcore2.AsyncNetworkBackend):
-    def __init__(self, *, allow_private: bool) -> None:
+    def __init__(
+        self,
+        *,
+        allow_private: bool,
+        require_private: bool = False,
+    ) -> None:
         self._allow_private = allow_private
+        self._require_private = require_private
         self._backend = httpcore2.AnyIOBackend()
 
     async def connect_tcp(
@@ -475,6 +569,8 @@ class _PinnedNetworkBackend(httpcore2.AsyncNetworkBackend):
                 address = ipaddress.ip_address(candidate)
             except ValueError:
                 raise OSError("MCP server address is invalid") from None
+            if self._require_private and not is_trusted_private_address(address):
+                raise OSError("MCP server address is not allowed")
             if not self._allow_private and not _is_allowed_public_address(address):
                 raise OSError("MCP server address is not allowed")
             if candidate not in candidates:

@@ -14,6 +14,7 @@ from ...speech_assets import (
     replace_directory,
     write_download_metadata,
 )
+from ...speech_policy import LocalSpeechProvider, speech_model_download_allowed
 from ..audio import pcm16le_bytes_to_floats
 from ..models import ProviderStatusSnapshot
 from ..sherpa import load_sherpa_module, sherpa_dependency_error_message
@@ -23,6 +24,9 @@ from .base import SpeechSegment, VADProvider, VADSession, VADStepResult
 DEFAULT_SILERO_VAD_MODEL_URL = (
     "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
     "silero_vad.onnx"
+)
+DEFAULT_SILERO_VAD_MODEL_SHA256 = (
+    "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6"
 )
 
 
@@ -41,6 +45,7 @@ class SileroModelPaths:
 @dataclass(slots=True, frozen=True)
 class SileroDownloadSettings:
     model_url: str
+    expected_sha256: str
     timeout_seconds: float
     allow_private_download: bool
 
@@ -52,6 +57,7 @@ class SileroModelManager:
         *,
         model_root_dir: Path | None = None,
         model_url: str = DEFAULT_SILERO_VAD_MODEL_URL,
+        model_sha256: str = DEFAULT_SILERO_VAD_MODEL_SHA256,
         timeout_seconds: float = 600.0,
         allow_private_download: bool = False,
     ) -> None:
@@ -64,6 +70,7 @@ class SileroModelManager:
         )
         self._settings = SileroDownloadSettings(
             model_url=model_url,
+            expected_sha256=model_sha256,
             timeout_seconds=timeout_seconds,
             allow_private_download=allow_private_download,
         )
@@ -99,17 +106,18 @@ class SileroModelManager:
             temp_install_dir.mkdir(parents=True, exist_ok=True)
 
             target_path = temp_install_dir / "silero_vad.onnx"
-            download_file(
+            artifact = download_file(
                 self._settings.model_url,
                 target_path,
                 timeout_seconds=self._settings.timeout_seconds,
                 allow_private=self._settings.allow_private_download,
                 progress_label="Silero VAD model",
+                expected_sha256=self._settings.expected_sha256,
             )
             write_download_metadata(
                 temp_install_dir / "metadata.json",
                 name="silero-vad",
-                source_url=self._settings.model_url,
+                artifact=artifact,
             )
             replace_directory(temp_install_dir, self._paths.root_dir)
 
@@ -173,7 +181,7 @@ class SileroVADSession(VADSession):
         return segments
 
 
-class SileroVADProvider(VADProvider):
+class SileroVADProvider(VADProvider, LocalSpeechProvider):
     name = "silero"
     label = "Silero VAD"
 
@@ -186,6 +194,7 @@ class SileroVADProvider(VADProvider):
         model_root_dir: Path | None = None,
         execution_provider: str = "cpu",
         model_url: str = DEFAULT_SILERO_VAD_MODEL_URL,
+        model_sha256: str = DEFAULT_SILERO_VAD_MODEL_SHA256,
         download_timeout_seconds: float = 600.0,
         allow_private_download: bool = False,
         threshold: float = 0.5,
@@ -206,6 +215,7 @@ class SileroVADProvider(VADProvider):
             workspace,
             model_root_dir=model_root_dir,
             model_url=model_url,
+            model_sha256=model_sha256,
             timeout_seconds=download_timeout_seconds,
             allow_private_download=allow_private_download,
         )
@@ -254,6 +264,8 @@ class SileroVADProvider(VADProvider):
             if self._dependency_error is not None:
                 return
             if self._state.state == "ready":
+                return
+            if not speech_model_download_allowed():
                 return
             if not self._auto_download:
                 return

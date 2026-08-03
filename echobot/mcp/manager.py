@@ -110,7 +110,11 @@ class MCPRuntimeManager:
         profile = await asyncio.to_thread(self._repository.get, profile_id)
         started = asyncio.get_running_loop().time()
         try:
-            tools = await self._client_factory.list_tools(profile)
+            self._client_factory.check_maintenance_access(profile)
+            tools = await self._client_factory.list_tools(
+                profile,
+                maintenance=True,
+            )
             updated = await asyncio.to_thread(
                 self._repository.replace_discovered_tools,
                 profile.profile_id,
@@ -137,7 +141,20 @@ class MCPRuntimeManager:
         profile = await asyncio.to_thread(self._repository.get, profile_id)
         started = asyncio.get_running_loop().time()
         try:
-            tools = await self._client_factory.list_tools(profile)
+            self._client_factory.check_maintenance_access(profile)
+        except MCPClientError as exc:
+            await self._record_health(
+                profile.profile_id,
+                status="error",
+                started=started,
+                error_code=exc.code,
+            )
+            raise
+        try:
+            tools = await self._client_factory.list_tools(
+                profile,
+                maintenance=True,
+            )
         except MCPClientError as exc:
             snapshot = await self._record_health(
                 profile.profile_id,

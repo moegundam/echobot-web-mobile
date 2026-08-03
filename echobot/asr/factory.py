@@ -4,12 +4,17 @@ import os
 from pathlib import Path
 
 from .providers import (
+    DEFAULT_SENSE_VOICE_MODEL_SHA256,
     DEFAULT_SENSE_VOICE_MODEL_URL,
     OpenAITranscriptionsASRProvider,
     SherpaSenseVoiceASRProvider,
 )
 from .service import ASRService
-from .vad import DEFAULT_SILERO_VAD_MODEL_URL, SileroVADProvider
+from .vad import (
+    DEFAULT_SILERO_VAD_MODEL_SHA256,
+    DEFAULT_SILERO_VAD_MODEL_URL,
+    SileroVADProvider,
+)
 
 
 DEFAULT_ASR_PROVIDER = "sherpa-sense-voice"
@@ -22,7 +27,7 @@ def build_default_asr_service(workspace: Path) -> ASRService:
         "sherpa-sense-voice": SherpaSenseVoiceASRProvider(
             workspace,
             sample_rate=sample_rate,
-            auto_download=_env_flag("ECHOBOT_ASR_SHERPA_AUTO_DOWNLOAD", True),
+            auto_download=_env_flag("ECHOBOT_ASR_SHERPA_AUTO_DOWNLOAD", False),
             model_root_dir=_resolve_optional_path(
                 workspace,
                 _env_text("ECHOBOT_ASR_SHERPA_MODEL_DIR", ""),
@@ -37,6 +42,10 @@ def build_default_asr_service(workspace: Path) -> ASRService:
             model_url=_env_text(
                 "ECHOBOT_ASR_SHERPA_MODEL_URL",
                 DEFAULT_SENSE_VOICE_MODEL_URL,
+            ),
+            model_sha256=_env_text(
+                "ECHOBOT_ASR_SHERPA_MODEL_SHA256",
+                DEFAULT_SENSE_VOICE_MODEL_SHA256,
             ),
             download_timeout_seconds=max(
                 30.0,
@@ -53,7 +62,7 @@ def build_default_asr_service(workspace: Path) -> ASRService:
         "silero": SileroVADProvider(
             workspace,
             sample_rate=sample_rate,
-            auto_download=_env_flag("ECHOBOT_VAD_SILERO_AUTO_DOWNLOAD", True),
+            auto_download=_env_flag("ECHOBOT_VAD_SILERO_AUTO_DOWNLOAD", False),
             model_root_dir=_resolve_optional_path(
                 workspace,
                 _env_text("ECHOBOT_VAD_SILERO_MODEL_DIR", ""),
@@ -65,6 +74,10 @@ def build_default_asr_service(workspace: Path) -> ASRService:
             model_url=_env_text(
                 "ECHOBOT_VAD_SILERO_MODEL_URL",
                 DEFAULT_SILERO_VAD_MODEL_URL,
+            ),
+            model_sha256=_env_text(
+                "ECHOBOT_VAD_SILERO_MODEL_SHA256",
+                DEFAULT_SILERO_VAD_MODEL_SHA256,
             ),
             download_timeout_seconds=max(
                 30.0,

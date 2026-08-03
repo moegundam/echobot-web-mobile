@@ -81,6 +81,11 @@ class DeliveryStore:
                 return None
             return self.get_session_target(self._state.latest_session_name)
 
+    def get_latest_session_name(self) -> str | None:
+        with self._lock:
+            self._ensure_loaded()
+            return self._state.latest_session_name
+
     def forget(self, session_name: str) -> None:
         with self._lock:
             self._ensure_loaded()

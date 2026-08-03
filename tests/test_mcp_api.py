@@ -27,6 +27,7 @@ class _FakeManager:
         self.calls: list[tuple[object, ...]] = []
         self.runtime_dependency_calls = 0
         self.discovery_error: MCPClientError | None = None
+        self.health_error: MCPClientError | None = None
         self.profile = {
             "profile_id": "mcp_123456789abc",
             "name": "Reference",
@@ -83,6 +84,8 @@ class _FakeManager:
 
     async def check_health(self, profile_id):
         self.calls.append(("check_health", profile_id))
+        if self.health_error is not None:
+            raise self.health_error
         return {"status": "ok", "error_code": ""}
 
     async def health_snapshot(self, profile_id):
@@ -221,6 +224,24 @@ class MCPApiTests(unittest.TestCase):
                 "detail": {
                     "code": "connection_failed",
                     "message": "MCP discovery failed",
+                }
+            },
+        )
+        self.assertNotIn("mcp.example.test", response.text)
+
+    def test_live_health_failure_returns_only_stable_code(self):
+        manager = _FakeManager()
+        manager.health_error = MCPClientError("maintenance_disabled")
+        with TestClient(build_test_app(manager, admin=True)) as client:
+            response = client.post("/api/mcp/servers/mcp_123456789abc/health")
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(
+            response.json(),
+            {
+                "detail": {
+                    "code": "maintenance_disabled",
+                    "message": "MCP health check failed",
                 }
             },
         )

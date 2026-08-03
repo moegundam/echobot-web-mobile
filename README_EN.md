@@ -28,7 +28,7 @@ Based on the currently verifiable pages, APIs, tests, documentation, and smoke s
 | 5 | Session-centered runtime | Session drives character, model, voice, Live2D, channel entry, and conversation state resolution |
 | 6 | Three-language i18n | English, Traditional Chinese, and Simplified Chinese switching for the main static and dynamic UI |
 | 7 | Device/display modes | Auto, mobile, tablet, and desktop/dense modes for usable layouts across screen sizes |
-| 8 | Trusted-user namespace | Cloudflare Access / reverse-proxy trusted-header mode plus `.echobot/users/<user_id>` isolation |
+| 8 | Trusted-user / Session security | Cloudflare Access namespaces, durable Session Privacy Mode, and fail-closed speech/schedule/MCP/Gateway policy |
 | 9 | Stage Event Broker | user/session scoped SSE broker for subtitles, emotion, expression, motion, and Stage replay |
 | 10 | Runtime profiles | LLM, Voice, and Live2D Admin pages; characters bind a full interaction config and support package import/export |
 | 11 | Channel gateways | Telegram/Discord setup, smoke checks, stage target projection, and deterministic `/ping` verification |
@@ -228,6 +228,7 @@ This edition adds planning, site structure, and reference documents:
 - [`docs/architecture/modular-api-review-2026-07-20.md`](./docs/architecture/modular-api-review-2026-07-20.md)
 - [`docs/architecture/stage-event-broker.md`](./docs/architecture/stage-event-broker.md)
 - [`docs/database/session-store-backends.md`](./docs/database/session-store-backends.md)
+- [`docs/implementation/privacy-speech-mcp-gateway-pr4-2-2026-08-03.md`](./docs/implementation/privacy-speech-mcp-gateway-pr4-2-2026-08-03.md)
 
 The runtime foundation now includes bounded user runtimes and caches, revisioned runtime context with `ETag`/`304`, JSONL/SQLite Session repositories, and explicit migration/export. The memory Stage broker is single-worker only; multi-worker deployments must select Redis explicitly and never silently fall back to memory.
 
@@ -243,6 +244,7 @@ Completed so far:
 - Telegram/Discord and Open WebUI have historical maintainer-environment evidence, while Voice TTS/ASR has local smoke evidence. A new deployment must still rerun fresh platform, Stage, permission, and device acceptance.
 - Console/Admin UX has been tightened: route mode no longer shows raw enum values, Messenger uses the Session route mode, Stage/Messenger include cross-surface navigation, and Open WebUI/Channels show repeatable entrypoint and verified-platform status.
 - The public-facing safety default is now `ECHOBOT_SHELL_SAFETY_MODE=workspace-write`.
+- Session Privacy Mode now covers ASR/TTS/VAD, cron/heartbeat, Open WebUI, and external Gateway delivery. Outbound is checked before queueing and immediately before platform adapter `send()`; MCP maintenance and speech-model downloads are disabled by default.
 - Compose uses a loopback Nginx ingress while the app port remains internal. Ingress enforces request-size, rate, and stream-connection limits, dynamically re-resolves the app through Docker DNS, and uses an HTTP live healthcheck against the serving path.
 - Runtime/dev dependencies use hash-enforced locks. CI records separate SBOM/Trivy evidence for Python dependencies, the EchoBot app image, and the Nginx ingress image, then creates provenance/attestation for the app image. Publication completion is determined by the current GitHub Actions run.
 
@@ -282,14 +284,15 @@ LLM_MODEL=your-model-name
 LLM_BASE_URL=https://your-provider.example/v1
 ```
 
-For a first text-only check, disable automatic speech-model downloads so startup does not unexpectedly fetch additional resources:
+Automatic speech-model download is disabled by default, so a first text-only startup does not fetch Kokoro, SenseVoice, or Silero:
 
 ```text
+ECHOBOT_TTS_KOKORO_AUTO_DOWNLOAD=false
 ECHOBOT_ASR_SHERPA_AUTO_DOWNLOAD=false
 ECHOBOT_VAD_SILERO_AUTO_DOWNLOAD=false
 ```
 
-Enable local ASR/VAD deliberately when needed and allow time and disk space for downloads. These flags do not disable an external OpenAI-compatible speech provider.
+When local assets are required, preferably preload them during a maintenance window using the SHA-256 values in `.env.example`. If download is explicitly enabled, allow time and disk space. These flags do not disable an external OpenAI-compatible speech provider.
 
 Configure local models, remote private model services, and API keys in your own `.env` file or secret manager. Do not put real hosts, tailnet IPs, model inventories, or keys into a public repository.
 

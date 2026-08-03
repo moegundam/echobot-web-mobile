@@ -10,7 +10,13 @@ from unittest.mock import patch
 import echobot.channels.platforms.telegram as telegram_module
 from echobot.app.services.channel_runtime_manager import ChannelRuntimeManager
 from echobot.app.services.channels import ChannelActivationError, ChannelService
-from echobot.channels import ChannelManager, ChannelsConfig, MessageBus
+from echobot.channels import (
+    ChannelAddress,
+    ChannelManager,
+    ChannelsConfig,
+    MessageBus,
+    OutboundMessage,
+)
 from echobot.channels.base import BaseChannel
 from echobot.channels.config import load_channels_config
 from echobot.channels.platforms.telegram import TelegramChannel
@@ -139,6 +145,68 @@ class ChannelRuntimeManagerLifecycleTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ChannelManagerStartupTests(unittest.IsolatedAsyncioTestCase):
+    async def test_missing_outbound_guard_fails_closed(self) -> None:
+        bus = MessageBus()
+        manager = ChannelManager(ChannelsConfig(), bus)
+        channel = _RecordingChannel(SimpleNamespace(), bus)
+        manager.channels["telegram"] = channel
+
+        await manager._send_outbound(
+            OutboundMessage(
+                address=ChannelAddress(channel="telegram", chat_id="123"),
+                text="must not leave",
+            )
+        )
+
+        self.assertEqual([], channel.sent)
+
+    async def test_outbound_guard_suppresses_platform_send(self) -> None:
+        guard_calls: list[OutboundMessage] = []
+
+        async def deny(message: OutboundMessage) -> bool:
+            guard_calls.append(message)
+            return False
+
+        bus = MessageBus()
+        manager = ChannelManager(
+            ChannelsConfig(),
+            bus,
+            outbound_guard=deny,
+        )
+        channel = _RecordingChannel(SimpleNamespace(), bus)
+        manager.channels["telegram"] = channel
+        message = OutboundMessage(
+            address=ChannelAddress(channel="telegram", chat_id="123"),
+            text="must not leave",
+        )
+
+        await manager._send_outbound(message)
+
+        self.assertEqual([message], guard_calls)
+        self.assertEqual([], channel.sent)
+
+    async def test_outbound_guard_exception_fails_closed(self) -> None:
+        async def fail(_message: OutboundMessage) -> bool:
+            raise RuntimeError("policy lookup failed")
+
+        bus = MessageBus()
+        manager = ChannelManager(
+            ChannelsConfig(),
+            bus,
+            outbound_guard=fail,
+        )
+        channel = _RecordingChannel(SimpleNamespace(), bus)
+        manager.channels["telegram"] = channel
+
+        await manager._send_outbound(
+            OutboundMessage(
+                address=ChannelAddress(channel="telegram", chat_id="123"),
+                text="must not leave",
+            )
+        )
+
+        self.assertEqual([], channel.sent)
+
     async def test_start_all_reports_background_channel_startup_failure(self) -> None:
         config = ChannelsConfig(
             configs={"failing": SimpleNamespace(enabled=True)},
@@ -340,3 +408,20 @@ class _AsyncFailingChannel(BaseChannel):
 
     async def send(self, _message) -> None:
         return None
+
+
+class _RecordingChannel(BaseChannel):
+    name = "telegram"
+
+    def __init__(self, config, bus: MessageBus) -> None:
+        super().__init__(config, bus)
+        self.sent: list[OutboundMessage] = []
+
+    async def start(self) -> None:
+        self._running = True
+
+    async def stop(self) -> None:
+        self._running = False
+
+    async def send(self, message: OutboundMessage) -> None:
+        self.sent.append(message)

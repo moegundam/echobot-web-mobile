@@ -147,7 +147,7 @@ async def discover_mcp_server_tools(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except MCPClientError as exc:
         raise HTTPException(
-            status_code=502,
+            status_code=_mcp_client_status(exc),
             detail={"code": exc.code, "message": "MCP discovery failed"},
         ) from exc
 
@@ -161,6 +161,11 @@ async def check_mcp_server_health(
         return await _manager_or_503(runtime).check_health(profile_id)
     except KeyError:
         raise HTTPException(status_code=404, detail="MCP server profile not found") from None
+    except MCPClientError as exc:
+        raise HTTPException(
+            status_code=_mcp_client_status(exc),
+            detail={"code": exc.code, "message": "MCP health check failed"},
+        ) from exc
 
 
 @router.get("/mcp/servers/{profile_id}/health")
@@ -180,6 +185,18 @@ def _manager_or_503(runtime):
     if manager is None:
         raise HTTPException(status_code=503, detail="MCP runtime is not ready")
     return manager
+
+
+def _mcp_client_status(exc: MCPClientError) -> int:
+    if exc.code in {
+        "maintenance_disabled",
+        "http_url_rejected",
+        "stdio_command_rejected",
+        "stdio_cwd_rejected",
+        "transport_not_supported",
+    }:
+        return 403
+    return 502
 
 
 __all__ = ["router"]

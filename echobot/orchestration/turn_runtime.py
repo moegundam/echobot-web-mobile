@@ -4,7 +4,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
 from ..providers.base import LLMProvider, PrivateNetworkEnforceableProvider
-from ..runtime.session_policy import SessionExecutionPolicy
+from ..session_policy import SessionExecutionPolicy
 
 
 @dataclass(frozen=True, slots=True)

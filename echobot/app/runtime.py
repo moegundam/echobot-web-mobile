@@ -23,6 +23,7 @@ from ..gateway import (
     GatewaySessionService,
     RouteSessionStore,
 )
+from ..gateway.egress_policy import outbound_policy_allows_delivery
 from ..runtime.bootstrap import RuntimeContext, RuntimeOptions, build_runtime_context
 from ..tts import TTSService, build_default_tts_service
 from .services.chat import ChatService
@@ -38,7 +39,14 @@ from .services.runtime_context_events import notify_session_runtime_context_chan
 from .services.runtime_model_services import active_runtime_profile
 from .services.runtime_profile_applier import RuntimeProfileApplier
 from .services.session_runtime_overrides import SessionRuntimeOverrideService
-from .services.session_turn_runtime import resolve_session_turn_runtime
+from .services.session_execution_policy import (
+    resolve_session_lifecycle_generation as resolve_runtime_session_lifecycle_generation,
+    resolve_session_execution_policy as resolve_runtime_session_execution_policy,
+)
+from .services.session_turn_runtime import (
+    resolve_scheduled_turn_runtime,
+    resolve_session_turn_runtime,
+)
 from .services.stage_event_publisher import StageEventPublisher
 from .services.stage_event_broker_factory import create_stage_event_broker
 from .services.user_runtime_factory import UserRuntimeFactory
@@ -161,6 +169,7 @@ class AppRuntime:
             config_path=self.channel_config_path,
             bus=self.bus,
             attachment_store=self.context.attachment_store,
+            outbound_guard=self._allow_outbound_delivery,
         )
         await self.channel_runtime_manager.start()
         self.asr_service = self._asr_service_builder(self.context.workspace)
@@ -183,6 +192,9 @@ class AppRuntime:
             runtime_for_user=self.for_user,
             stage_event_publisher=self.publish_gateway_stage_event,
             runtime_context_change_notifier=self.notify_session_runtime_context_changed,
+            scheduled_turn_runtime_resolver=self.resolve_scheduled_turn_runtime,
+            session_policy_resolver=self.resolve_session_execution_policy,
+            session_lifecycle_resolver=self.resolve_session_lifecycle_generation,
         )
         self.context.coordinator.set_turn_runtime_resolver(
             lambda session_name, role_name: resolve_session_turn_runtime(
@@ -199,6 +211,47 @@ class AppRuntime:
             name="echobot_gateway_runtime",
         )
         self._started = True
+
+    async def resolve_scheduled_turn_runtime(self, session_name: str):
+        return await resolve_scheduled_turn_runtime(self, session_name)
+
+    async def resolve_session_execution_policy(self, session_name: str):
+        _resolved_name, policy = await resolve_runtime_session_execution_policy(
+            self,
+            session_name,
+        )
+        return policy
+
+    async def resolve_session_lifecycle_generation(self, session_name: str):
+        return await resolve_runtime_session_lifecycle_generation(
+            self,
+            session_name,
+        )
+
+    async def _allow_outbound_delivery(self, outbound: OutboundMessage) -> bool:
+        return await outbound_policy_allows_delivery(
+            outbound,
+            shared_resolver=self.resolve_session_execution_policy,
+            shared_lifecycle_resolver=self.resolve_session_lifecycle_generation,
+            scoped_resolver=self._resolve_scoped_outbound_policy,
+            scoped_lifecycle_resolver=self._resolve_scoped_outbound_lifecycle,
+        )
+
+    async def _resolve_scoped_outbound_policy(
+        self,
+        user_id: str,
+        session_name: str,
+    ):
+        runtime = await self.for_user(user_id)
+        return await runtime.resolve_session_execution_policy(session_name)
+
+    async def _resolve_scoped_outbound_lifecycle(
+        self,
+        user_id: str,
+        session_name: str,
+    ):
+        runtime = await self.for_user(user_id)
+        return await runtime.resolve_session_lifecycle_generation(session_name)
 
     async def stop(self) -> None:
         if not self._started:

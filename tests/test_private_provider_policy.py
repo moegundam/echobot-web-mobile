@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from urllib.request import Request
 from unittest.mock import MagicMock, patch
 
 from echobot.network.http import (
@@ -105,12 +106,28 @@ class PrivateProviderPolicyTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "private network"):
             handler.redirect_request(
-                MagicMock(),
+                Request("http://10.0.0.2:4000/v1"),
                 MagicMock(),
                 302,
                 "Found",
                 {},
                 "https://8.8.8.8/v1",
+            )
+
+    def test_private_only_redirect_rejects_a_different_private_origin(self) -> None:
+        handler = ValidatedRedirectHandler(
+            allow_private=True,
+            require_private=True,
+        )
+
+        with self.assertRaisesRegex(ValueError, "configured origin"):
+            handler.redirect_request(
+                Request("http://10.0.0.2:4000/v1/audio/speech"),
+                MagicMock(),
+                307,
+                "Temporary Redirect",
+                {},
+                "http://10.0.0.3:4000/internal",
             )
 
     def test_private_connection_rejects_dns_to_metadata_before_socket(self) -> None:

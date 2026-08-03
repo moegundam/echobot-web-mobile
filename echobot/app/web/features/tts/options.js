@@ -1,5 +1,6 @@
 import { DOM } from "../../core/dom.js";
-import { appState, audioState } from "../../core/store.js";
+import { appState, audioState, sessionState } from "../../core/store.js";
+import { withSessionQuery } from "../../modules/api.js";
 
 const VOICE_SEARCH_INPUT_ID = "voice-search";
 
@@ -186,7 +187,10 @@ export function createTtsOptionsController(deps) {
 
         try {
             const payload = await requestJson(
-                `/api/web/tts/voices?provider=${encodeURIComponent(providerName)}`,
+                withSessionQuery(
+                    `/api/web/tts/voices?provider=${encodeURIComponent(providerName)}`,
+                    sessionState.currentSessionName,
+                ),
             );
             renderVoiceOptions(
                 payload.voices,

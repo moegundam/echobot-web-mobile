@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from enum import Enum
+from contextlib import contextmanager
+from contextvars import ContextVar
+from collections.abc import Iterator
 
 
 class ToolRisk(str, Enum):
@@ -58,6 +61,26 @@ class ToolExecutionContext:
 
     def with_step(self, step: int | str) -> "ToolExecutionContext":
         return replace(self, step_id=str(step))
+
+
+_CURRENT_TOOL_EXECUTION_CONTEXT: ContextVar[ToolExecutionContext | None] = (
+    ContextVar("echobot_tool_execution_context", default=None)
+)
+
+
+@contextmanager
+def bind_tool_execution_context(
+    context: ToolExecutionContext | None,
+) -> Iterator[None]:
+    token = _CURRENT_TOOL_EXECUTION_CONTEXT.set(context)
+    try:
+        yield
+    finally:
+        _CURRENT_TOOL_EXECUTION_CONTEXT.reset(token)
+
+
+def current_tool_execution_context() -> ToolExecutionContext | None:
+    return _CURRENT_TOOL_EXECUTION_CONTEXT.get()
 
 
 @dataclass(slots=True, frozen=True)
@@ -219,4 +242,6 @@ __all__ = [
     "ToolPolicyDecision",
     "ToolPolicyOutcome",
     "ToolRisk",
+    "bind_tool_execution_context",
+    "current_tool_execution_context",
 ]

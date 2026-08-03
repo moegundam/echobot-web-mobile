@@ -6,7 +6,11 @@ from pathlib import Path
 from typing import Any
 
 from .providers.edge import EdgeTTSProvider
-from .providers.kokoro import DEFAULT_KOKORO_URL, KokoroTTSProvider
+from .providers.kokoro import (
+    DEFAULT_KOKORO_SHA256,
+    DEFAULT_KOKORO_URL,
+    KokoroTTSProvider,
+)
 from .providers.openai_compatible import (
     DEFAULT_OPENAI_COMPATIBLE_TTS_RESPONSE_FORMAT,
     DEFAULT_OPENAI_COMPATIBLE_TTS_VOICE,
@@ -32,7 +36,7 @@ def build_default_tts_service(workspace: Path) -> TTSService:
 def build_default_kokoro_tts_provider(workspace: Path) -> KokoroTTSProvider:
     return KokoroTTSProvider(
         workspace,
-        auto_download=_env_flag("ECHOBOT_TTS_KOKORO_AUTO_DOWNLOAD", True),
+        auto_download=_env_flag("ECHOBOT_TTS_KOKORO_AUTO_DOWNLOAD", False),
         model_root_dir=_resolve_optional_path(
             workspace,
             _env_text("ECHOBOT_TTS_KOKORO_MODEL_DIR", ""),
@@ -41,6 +45,10 @@ def build_default_kokoro_tts_provider(workspace: Path) -> KokoroTTSProvider:
         num_threads=max(1, _env_int("ECHOBOT_TTS_KOKORO_NUM_THREADS", 2)),
         default_voice=_env_text("ECHOBOT_TTS_KOKORO_DEFAULT_VOICE", "zf_001"),
         model_url=_env_text("ECHOBOT_TTS_KOKORO_URL", DEFAULT_KOKORO_URL),
+        model_sha256=_env_text(
+            "ECHOBOT_TTS_KOKORO_SHA256",
+            DEFAULT_KOKORO_SHA256,
+        ),
         download_timeout_seconds=max(
             30.0,
             _env_float("ECHOBOT_TTS_KOKORO_DOWNLOAD_TIMEOUT_SECONDS", 600.0),

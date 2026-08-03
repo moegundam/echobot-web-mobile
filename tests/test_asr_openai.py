@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -38,7 +39,50 @@ class _FakeOpenAIClient:
         self._captured["closed"] = True
 
 
+class _FakeHTTPResponse(BytesIO):
+    def __init__(self, body: bytes, *, content_type: str = "application/json") -> None:
+        super().__init__(body)
+        self.headers = {"content-type": content_type}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.close()
+
+
 class OpenAITranscriptionsASRProviderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_private_bound_provider_uses_pinned_private_http_transport(self) -> None:
+        response = _FakeHTTPResponse(b'{"text":"private transcript","language":"en"}')
+        with patch(
+            "echobot.asr.providers.openai_transcriptions.OpenAI",
+            return_value=_FakeOpenAIClient({}, {"text": "unused"}),
+        ):
+            provider = OpenAITranscriptionsASRProvider(
+                api_key="EMPTY",
+                model="local-asr",
+                base_url="http://127.0.0.1:8000/v1",
+            )
+            private_provider = provider.for_private_network_only()
+
+        with patch(
+            "echobot.asr.providers.openai_transcriptions.open_http_url",
+            return_value=response,
+        ) as open_url:
+            result = await private_provider.transcribe_samples([0.1, -0.1])
+
+        self.assertTrue(private_provider.private_network_enforced)
+        self.assertEqual("private transcript", result.text)
+        request_arg = open_url.call_args.args[0]
+        self.assertEqual(
+            "http://127.0.0.1:8000/v1/audio/transcriptions",
+            request_arg.full_url,
+        )
+        self.assertIn(b'name="model"', request_arg.data)
+        self.assertIn(b"local-asr", request_arg.data)
+        self.assertIn(b'name="file"; filename="audio.wav"', request_arg.data)
+        self.assertTrue(open_url.call_args.kwargs["require_private"])
+
     async def test_transcribe_samples_uses_openai_sdk_with_wav_file(self) -> None:
         captured: dict[str, object] = {}
 

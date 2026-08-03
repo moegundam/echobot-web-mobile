@@ -1,4 +1,8 @@
-from .model_manager import DEFAULT_KOKORO_URL, KokoroModelManager
+from .model_manager import (
+    DEFAULT_KOKORO_SHA256,
+    DEFAULT_KOKORO_URL,
+    KokoroModelManager,
+)
 from .provider import KokoroTTSProvider
 from .runtime import KokoroRuntime, kokoro_dependency_error_message
 from .voices import (
@@ -12,6 +16,7 @@ from .voices import (
 
 __all__ = [
     "DEFAULT_KOKORO_URL",
+    "DEFAULT_KOKORO_SHA256",
     "DEFAULT_KOKORO_VOICE",
     "KOKORO_SPEAKER_IDS",
     "KOKORO_SPEAKER_NAMES",

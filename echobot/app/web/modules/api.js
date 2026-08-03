@@ -22,6 +22,15 @@ export async function requestJson(url, options = {}) {
     return await response.json();
 }
 
+export function withSessionQuery(url, sessionName) {
+    const normalizedSessionName = String(sessionName || "").trim();
+    if (!normalizedSessionName) {
+        return url;
+    }
+    const separator = String(url).includes("?") ? "&" : "?";
+    return `${url}${separator}session_name=${encodeURIComponent(normalizedSessionName)}`;
+}
+
 export async function uploadChatImage(file) {
     const formData = new FormData();
     formData.append("file", file);

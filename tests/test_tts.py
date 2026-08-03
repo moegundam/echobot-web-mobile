@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import os
 import tempfile
 import unittest
@@ -74,14 +75,26 @@ class _FakeUrlopenResponse:
     def __init__(self, payload: str) -> None:
         self._payload = payload.encode("utf-8")
 
-    def read(self) -> bytes:
-        return self._payload
+    def read(self, size: int = -1) -> bytes:
+        return self._payload if size < 0 else self._payload[:size]
 
     def __enter__(self):
         return self
 
     def __exit__(self, exc_type, exc, tb) -> None:
         return None
+
+
+class _FakePinnedHTTPResponse(io.BytesIO):
+    def __init__(self, payload: bytes, *, content_type: str = "audio/wav") -> None:
+        super().__init__(payload)
+        self.headers = {"content-type": content_type}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.close()
 
 
 class _CapturingTTSProvider(TTSProvider):
@@ -260,6 +273,57 @@ class TTSServiceTests(unittest.IsolatedAsyncioTestCase):
 
 
 class OpenAICompatibleTTSProviderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_private_voice_list_rejects_oversized_response(self) -> None:
+        with patch(
+            "echobot.tts.providers.openai_compatible.OpenAI",
+            return_value=_FakeOpenAIClient({}, _FakeSpeechResponse(content=b"unused")),
+        ):
+            provider = OpenAICompatibleTTSProvider(
+                api_key="EMPTY",
+                model="local-tts",
+                base_url="http://127.0.0.1:8091/v1",
+            ).for_private_network_only()
+
+        response = _FakePinnedHTTPResponse(b"x" * (1024 * 1024 + 1))
+        with patch(
+            "echobot.tts.providers.openai_compatible.open_http_url",
+            return_value=response,
+        ):
+            voices = await provider.list_voices()
+
+        self.assertEqual([provider.default_voice], [voice.short_name for voice in voices])
+
+    async def test_private_bound_provider_uses_pinned_private_http_transport(self) -> None:
+        with patch(
+            "echobot.tts.providers.openai_compatible.OpenAI",
+            return_value=_FakeOpenAIClient({}, _FakeSpeechResponse(content=b"unused")),
+        ):
+            provider = OpenAICompatibleTTSProvider(
+                api_key="EMPTY",
+                model="local-tts",
+                base_url="http://127.0.0.1:8091/v1",
+                default_voice="vivian",
+            )
+            private_provider = provider.for_private_network_only()
+
+        response = _FakePinnedHTTPResponse(b"private-audio")
+        with patch(
+            "echobot.tts.providers.openai_compatible.open_http_url",
+            return_value=response,
+        ) as open_url:
+            speech = await private_provider.synthesize(text="private speech")
+
+        self.assertTrue(private_provider.private_network_enforced)
+        self.assertEqual(b"private-audio", speech.audio_bytes)
+        request_arg = open_url.call_args.args[0]
+        self.assertEqual(
+            "http://127.0.0.1:8091/v1/audio/speech",
+            request_arg.full_url,
+        )
+        self.assertIn(b'"model": "local-tts"', request_arg.data)
+        self.assertIn(b'"input": "private speech"', request_arg.data)
+        self.assertTrue(open_url.call_args.kwargs["require_private"])
+
     async def test_synthesize_uses_openai_sdk_and_returns_audio(self) -> None:
         captured: dict[str, object] = {}
         response = _FakeSpeechResponse(content=b"fake-wav-bytes")

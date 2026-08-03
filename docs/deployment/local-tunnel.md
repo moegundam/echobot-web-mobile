@@ -112,6 +112,15 @@ Cf-Access-Jwt-Assertion
 
 `cloudflared` 先驗證 assertion 的簽章、issuer 與 audience；EchoBot 再確認 assertion 內的 email 與使用者 header 相符。任一 header 缺少、非法或不一致時，受保護頁面、`/api/*` 與 `/api/web/asr/ws` 都會拒絕。App port `8000` 與 ingress `8080` 仍只允許 loopback/internal 存取，不能繞過 Tunnel 直接發布。
 
+### Privacy、語音資產與 MCP maintenance
+
+- Session 的 Privacy Mode 會同時限制 LLM、tools、ASR/TTS/VAD、排程、Open WebUI 與 Gateway outbound。
+- 語音模型自動下載預設為 `false`。先在維護時段預載到持久 volume；若明確開啟下載，保留 env 範本中的 SHA-256，不要把 digest 清空。
+- Privacy Mode 下不允許語音模型下載；OpenAI-compatible speech endpoint 必須能強制 private-network-only。
+- Telegram/Discord/QQ 訊息在進 queue 前與 adapter `send()` 前各檢查一次 Session policy。已開始的網路請求無法撤回。
+- Admin MCP discovery/live health 預設關閉。只有審查 endpoint 後才設定 `ECHOBOT_MCP_MAINTENANCE_ENABLED=true`；private HTTP、public HTTP 與 stdio 各自受獨立 policy/allowlist 限制。
+- 詳細規則與 env 清單見 [Session Privacy Enforcement PR4.2](../implementation/privacy-speech-mcp-gateway-pr4-2-2026-08-03.md)。
+
 ### Health Check
 
 本機未帶 trusted header 時，預期 401：
@@ -334,6 +343,15 @@ Cf-Access-Jwt-Assertion
 ```
 
 `cloudflared` validates the assertion signature, issuer, and audience first. EchoBot then checks that the assertion email matches the forwarded user header. Missing, invalid, or mismatched headers are rejected on protected pages, `/api/*`, and `/api/web/asr/ws`. Keep application port `8000` and ingress port `8080` loopback/internal only; never publish a direct bypass around the Tunnel.
+
+### Privacy, Speech Assets, And MCP Maintenance
+
+- Session Privacy Mode applies to LLMs, tools, ASR/TTS/VAD, schedules, Open WebUI, and Gateway outbound delivery.
+- Speech model automatic download defaults to `false`. Preload assets into the persistent volume during a maintenance window. If download is explicitly enabled, keep the SHA-256 values from the env template.
+- Privacy Mode forbids speech-model download and requires enforceable private-network-only transport for OpenAI-compatible speech.
+- Telegram, Discord, and QQ outbound is checked before queueing and again immediately before adapter `send()`. A network request already started cannot be recalled.
+- Admin MCP discovery and live health are disabled by default. Enable `ECHOBOT_MCP_MAINTENANCE_ENABLED=true` only after endpoint review; private HTTP, public HTTP, and stdio remain independently gated.
+- See [Session Privacy Enforcement PR4.2](../implementation/privacy-speech-mcp-gateway-pr4-2-2026-08-03.md) for the complete rule and environment-variable inventory.
 
 ### Health Check
 

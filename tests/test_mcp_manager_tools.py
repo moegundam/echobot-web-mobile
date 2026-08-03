@@ -51,9 +51,17 @@ class _FakeClientFactory:
             ),
         )
         self.list_error: MCPClientError | None = None
+        self.maintenance_error: MCPClientError | None = None
+        self.maintenance_calls = 0
         self.calls: list[tuple[str, str, dict[str, object]]] = []
 
-    async def list_tools(self, profile):
+    def check_maintenance_access(self, profile) -> None:
+        if self.maintenance_error is not None:
+            raise self.maintenance_error
+
+    async def list_tools(self, profile, *, maintenance: bool = False):
+        if maintenance:
+            self.maintenance_calls += 1
         if self.list_error is not None:
             raise self.list_error
         return self.discovered
@@ -200,6 +208,44 @@ class MCPManagerToolTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(health["status"], "error")
         self.assertEqual(health["error_code"], "connection_failed")
         self.assertNotIn("mcp.example.test", str(health))
+
+    async def test_maintenance_gate_blocks_discovery_before_any_connection_attempt(self):
+        created = await self.manager.create_profile(
+            {
+                "name": "Private only",
+                "transport": "streamable_http",
+                "url": "https://mcp.example.test/mcp",
+                "enabled": True,
+            }
+        )
+        self.client_factory.maintenance_error = MCPClientError("maintenance_disabled")
+
+        with self.assertRaisesRegex(MCPClientError, "maintenance_disabled"):
+            await self.manager.discover(created["profile_id"])
+
+        self.assertEqual(self.client_factory.calls, [])
+        snapshot = await self.manager.health_snapshot(created["profile_id"])
+        self.assertEqual(snapshot["status"], "error")
+        self.assertEqual(snapshot["error_code"], "maintenance_disabled")
+
+    async def test_live_health_uses_same_maintenance_gate(self):
+        created = await self.manager.create_profile(
+            {
+                "name": "Stdio disabled",
+                "transport": "stdio",
+                "command": "/tmp/mcp-server",
+                "enabled": True,
+            }
+        )
+        self.client_factory.maintenance_error = MCPClientError("maintenance_disabled")
+
+        with self.assertRaisesRegex(MCPClientError, "maintenance_disabled"):
+            await self.manager.check_health(created["profile_id"])
+        health = await self.manager.health_snapshot(created["profile_id"])
+
+        self.assertEqual(health["status"], "error")
+        self.assertEqual(health["error_code"], "maintenance_disabled")
+        self.assertEqual(self.client_factory.calls, [])
 
 
 if __name__ == "__main__":

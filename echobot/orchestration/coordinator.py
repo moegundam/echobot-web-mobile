@@ -27,7 +27,7 @@ from ..runtime.session_runner import (
     SessionAgentRunner,
     continuation_response_sha256,
 )
-from ..runtime.session_policy import SessionExecutionPolicy
+from ..session_policy import SessionExecutionPolicy
 from ..runtime.sessions import ChatSession, SessionStore, normalize_session_name
 from ..tools import ToolExecutionContext
 from ..tools import ApprovalRequest, ApprovalValidationError

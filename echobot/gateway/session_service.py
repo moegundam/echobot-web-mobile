@@ -242,3 +242,10 @@ class GatewaySessionService:
         if self._delivery_store is None:
             return None
         return await asyncio.to_thread(self._delivery_store.get_latest_target)
+
+    async def get_latest_session_name(self) -> str | None:
+        if self._delivery_store is None:
+            return None
+        return await asyncio.to_thread(
+            self._delivery_store.get_latest_session_name,
+        )

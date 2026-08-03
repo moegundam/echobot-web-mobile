@@ -1,10 +1,12 @@
 import { asrState } from "../../core/store.js";
+import { withSessionQuery } from "../../modules/api.js";
 
 const FLUSH_TIMEOUT_MS = 800;
 const SOCKET_OPEN_TIMEOUT_MS = 8000;
 
 export function createRealtimeAsrClient(deps) {
     const {
+        getSessionName = () => "",
         onEvent,
         onUnexpectedClose,
         t = (key) => key,
@@ -17,7 +19,7 @@ export function createRealtimeAsrClient(deps) {
             return;
         }
 
-        const socket = new WebSocket(buildAsrSocketUrl());
+        const socket = new WebSocket(buildAsrSocketUrl(getSessionName()));
         socket.binaryType = "arraybuffer";
         socket.addEventListener("message", handleSocketMessage);
         socket.addEventListener("close", handleSocketClose);
@@ -144,9 +146,12 @@ export function createRealtimeAsrClient(deps) {
     }
 }
 
-function buildAsrSocketUrl() {
+function buildAsrSocketUrl(sessionName) {
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    return `${protocol}//${window.location.host}/api/web/asr/ws`;
+    return withSessionQuery(
+        `${protocol}//${window.location.host}/api/web/asr/ws`,
+        sessionName,
+    );
 }
 
 function waitForSocketOpen(socket, t) {

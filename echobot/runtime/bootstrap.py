@@ -10,7 +10,12 @@ from ..agent import AgentCore
 from ..config import configure_runtime_logging, load_env_file
 from ..images import DEFAULT_IMAGE_BUDGET, ImageBudget
 from ..memory import ReMeLightSettings, ReMeLightSupport
-from ..mcp import MCPProfileRepository, MCPRuntimeManager, OfficialMCPClientFactory
+from ..mcp import (
+    MCPMaintenancePolicy,
+    MCPProfileRepository,
+    MCPRuntimeManager,
+    OfficialMCPClientFactory,
+)
 from ..orchestration import (
     ApprovalResumeService,
     ConversationCoordinator,
@@ -267,6 +272,7 @@ def build_runtime_context(
             allowed_stdio_commands=_env_csv(
                 "ECHOBOT_MCP_STDIO_ALLOWED_COMMANDS"
             ),
+            maintenance_policy=MCPMaintenancePolicy.from_env(),
         ),
         mcp_secret_store,
     )

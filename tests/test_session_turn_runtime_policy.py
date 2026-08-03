@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 from echobot.app.services.session_turn_runtime import resolve_session_turn_runtime
 from echobot.providers import OpenAICompatibleProvider
+from echobot.session_policy import SessionExecutionPolicy
 
 
 class SessionTurnRuntimePolicyTests(unittest.IsolatedAsyncioTestCase):
@@ -25,6 +26,15 @@ class SessionTurnRuntimePolicyTests(unittest.IsolatedAsyncioTestCase):
             patch(
                 "echobot.app.services.session_turn_runtime._session_override",
                 new=AsyncMock(return_value={"privacy_mode": True}),
+            ),
+            patch(
+                "echobot.app.services.session_turn_runtime.resolve_session_execution_policy",
+                new=AsyncMock(
+                    return_value=(
+                        "private-session",
+                        SessionExecutionPolicy(privacy_mode=True),
+                    ),
+                ),
             ),
             patch(
                 "echobot.app.services.session_turn_runtime.runtime_bindings_for_role",

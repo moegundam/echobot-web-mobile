@@ -26,14 +26,18 @@ from echobot.gateway import (
     GatewayRuntime,
     GatewaySessionService,
     RouteSessionStore,
+    trusted_shared_session_metadata,
 )
+from echobot.gateway.egress_policy import EGRESS_SESSION_METADATA_KEY
 from echobot.orchestration import (
     ConversationCoordinator,
+    ConversationTurnRuntime,
     DecisionEngine,
     RoleCardRegistry,
     RoleplayEngine,
 )
 from echobot.providers.base import LLMProvider
+from echobot.session_policy import SessionExecutionPolicy
 from echobot.runtime.bootstrap import RuntimeContext
 from echobot.runtime.session_service import SessionLifecycleService
 from echobot.runtime.settings import RuntimeConfigSnapshot, RuntimeControls
@@ -189,6 +193,23 @@ def build_test_runtime(
         default_runtime_config=RuntimeConfigSnapshot(),
     )
     return context, session_store
+
+
+def build_test_gateway(context: RuntimeContext, bus: MessageBus, **kwargs):
+    async def resolve_policy(_session_name: str) -> SessionExecutionPolicy:
+        return SessionExecutionPolicy()
+
+    async def resolve_turn_runtime(
+        _session_name: str,
+    ) -> ConversationTurnRuntime:
+        return ConversationTurnRuntime(
+            agent_provider=context.agent.provider,
+            policy=SessionExecutionPolicy(),
+        )
+
+    kwargs.setdefault("session_policy_resolver", resolve_policy)
+    kwargs.setdefault("scheduled_turn_runtime_resolver", resolve_turn_runtime)
+    return GatewayRuntime(context, bus, **kwargs)
 
 
 def make_inbound(
@@ -526,6 +547,7 @@ class DeliveryStoreTests(unittest.TestCase):
             target = store.get_latest_target()
             self.assertIsNotNone(target)
             assert target is not None
+            self.assertEqual(address.session_name, store.get_latest_session_name())
             self.assertEqual("telegram", target.address.channel)
             self.assertEqual("12345", target.address.chat_id)
             self.assertEqual(9, target.metadata["message_id"])
@@ -569,7 +591,26 @@ def _gateway_scope(workspace: Path):
         route_session_store=RouteSessionStore(workspace / "route_sessions.json"),
         delivery_store=DeliveryStore(workspace / "delivery.json"),
     )
-    return SimpleNamespace(context=context, session_service=session_service), session_store
+    async def resolve_policy(_session_name: str) -> SessionExecutionPolicy:
+        return SessionExecutionPolicy()
+
+    async def resolve_turn_runtime(
+        _session_name: str,
+    ) -> ConversationTurnRuntime:
+        return ConversationTurnRuntime(
+            agent_provider=context.agent.provider,
+            policy=SessionExecutionPolicy(),
+        )
+
+    return (
+        SimpleNamespace(
+            context=context,
+            session_service=session_service,
+            resolve_session_execution_policy=resolve_policy,
+            resolve_scheduled_turn_runtime=resolve_turn_runtime,
+        ),
+        session_store,
+    )
 
 
 class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
@@ -642,7 +683,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
                     "beta@example.test": beta_scope,
                 }[user_id]
 
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 parent_context,
                 bus,
                 runtime_for_user=runtime_for_user,
@@ -693,6 +734,91 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 beta_session_store.get_current_session_name(),
             )
 
+    async def test_untrusted_requested_session_stays_in_user_scope(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            parent_context, parent_session_store = build_test_runtime(
+                workspace / "parent"
+            )
+            alpha_scope, alpha_session_store = _gateway_scope(workspace / "alpha")
+            bus = MessageBus()
+
+            async def runtime_for_user(_user_id: str):
+                return alpha_scope
+
+            gateway = build_test_gateway(
+                parent_context,
+                bus,
+                runtime_for_user=runtime_for_user,
+            )
+            inbound = make_inbound(
+                "hello alpha",
+                chat_id="shared-chat",
+                user_id="alpha@example.test",
+            )
+            inbound.metadata["session_name"] = "requested-session"
+
+            try:
+                await gateway.handle_inbound_message(inbound)
+                outbound = await asyncio.wait_for(
+                    bus.consume_outbound(),
+                    timeout=0.2,
+                )
+            finally:
+                await parent_context.coordinator.close()
+                await alpha_scope.context.coordinator.close()
+
+            self.assertEqual("pong", outbound.text)
+            self.assertEqual([], parent_session_store.list_sessions())
+            self.assertEqual(
+                "requested-session",
+                alpha_session_store.get_current_session_name(),
+            )
+
+    async def test_trusted_requested_session_can_use_shared_scope(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            parent_context, parent_session_store = build_test_runtime(
+                workspace / "parent"
+            )
+            alpha_scope, alpha_session_store = _gateway_scope(workspace / "alpha")
+            bus = MessageBus()
+
+            async def runtime_for_user(_user_id: str):
+                return alpha_scope
+
+            gateway = build_test_gateway(
+                parent_context,
+                bus,
+                runtime_for_user=runtime_for_user,
+            )
+            inbound = make_inbound(
+                "hello shared",
+                chat_id="shared-chat",
+                user_id="alpha@example.test",
+            )
+            inbound.metadata = trusted_shared_session_metadata(
+                "trusted-shared",
+                metadata=inbound.metadata,
+            )
+
+            try:
+                await gateway.handle_inbound_message(inbound)
+                outbound = await asyncio.wait_for(
+                    bus.consume_outbound(),
+                    timeout=0.2,
+                )
+            finally:
+                await parent_context.coordinator.close()
+                await alpha_scope.context.coordinator.close()
+
+            self.assertEqual("pong", outbound.text)
+            self.assertEqual([], alpha_session_store.list_sessions())
+            self.assertEqual(
+                "trusted-shared",
+                parent_session_store.get_current_session_name(),
+            )
+
     async def test_inbound_user_id_with_bound_channel_uses_shared_session(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             workspace = Path(temp_dir)
@@ -707,7 +833,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             async def runtime_for_user(_user_id: str):
                 return alpha_scope
 
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 parent_context,
                 bus,
                 runtime_for_user=runtime_for_user,
@@ -744,7 +870,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             async def runtime_for_user(_user_id: str):
                 return alpha_scope
 
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 parent_context,
                 bus,
                 runtime_for_user=runtime_for_user,
@@ -788,7 +914,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
                     "beta@example.test": beta_scope,
                 }[user_id]
 
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 parent_context,
                 bus,
                 runtime_for_user=runtime_for_user,
@@ -849,7 +975,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             bus = MessageBus()
             delivery_store = DeliveryStore(workspace / "delivery.json")
             route_session_store = RouteSessionStore(workspace / "route_sessions.json")
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 delivery_store=delivery_store,
@@ -889,7 +1015,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             ) -> None:
                 captured_events.append((session_name, outbound))
 
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 stage_event_publisher=publish_stage_event,
@@ -934,7 +1060,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             ) -> None:
                 captured_events.append((session_name, outbound))
 
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 session_service=session_service,
@@ -980,7 +1106,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             ) -> None:
                 context_changes.append((session_name, reason))
 
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 session_service=session_service,
@@ -1028,7 +1154,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 captured_events.append((session_name, outbound))
 
             context.coordinator.handle_user_turn = fail_turn  # type: ignore[method-assign]
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 delivery_store=delivery_store,
@@ -1050,7 +1176,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             bus = MessageBus()
             delivery_store = DeliveryStore(workspace / "delivery.json")
             route_session_store = RouteSessionStore(workspace / "route_sessions.json")
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 delivery_store=delivery_store,
@@ -1090,7 +1216,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             bus = MessageBus()
             delivery_store = DeliveryStore(workspace / "delivery.json")
             route_session_store = RouteSessionStore(workspace / "route_sessions.json")
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 delivery_store=delivery_store,
@@ -1123,7 +1249,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             bus = MessageBus()
             delivery_store = DeliveryStore(workspace / "delivery.json")
             route_session_store = RouteSessionStore(workspace / "route_sessions.json")
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 delivery_store=delivery_store,
@@ -1170,7 +1296,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             bus = MessageBus()
             delivery_store = DeliveryStore(workspace / "delivery.json")
             route_session_store = RouteSessionStore(workspace / "route_sessions.json")
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 delivery_store=delivery_store,
@@ -1210,7 +1336,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             bus = MessageBus()
             delivery_store = DeliveryStore(workspace / "delivery.json")
             route_session_store = RouteSessionStore(workspace / "route_sessions.json")
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 delivery_store=delivery_store,
@@ -1261,7 +1387,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             bus = MessageBus()
             delivery_store = DeliveryStore(workspace / "delivery.json")
             route_session_store = RouteSessionStore(workspace / "route_sessions.json")
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 delivery_store=delivery_store,
@@ -1304,7 +1430,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             ) -> None:
                 captured_events.append((session_name, outbound))
 
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 delivery_store=DeliveryStore(workspace / "delivery.json"),
@@ -1327,7 +1453,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             bus = MessageBus()
             delivery_store = DeliveryStore(workspace / "delivery.json")
             route_session_store = RouteSessionStore(workspace / "route_sessions.json")
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 delivery_store=delivery_store,
@@ -1388,7 +1514,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             ) -> None:
                 context_changes.append((session_name, reason))
 
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 delivery_store=delivery_store,
@@ -1456,7 +1582,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             context, session_store = build_test_runtime(workspace)
             bus = MessageBus()
             route_session_store = RouteSessionStore(workspace / "route_sessions.json")
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 delivery_store=DeliveryStore(workspace / "delivery.json"),
@@ -1495,7 +1621,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             context, session_store = build_test_runtime(workspace)
             bus = MessageBus()
             route_session_store = RouteSessionStore(workspace / "route_sessions.json")
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 delivery_store=DeliveryStore(workspace / "delivery.json"),
@@ -1524,7 +1650,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             bus = MessageBus()
             delivery_store = DeliveryStore(workspace / "delivery.json")
             route_session_store = RouteSessionStore(workspace / "route_sessions.json")
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 delivery_store=delivery_store,
@@ -1562,7 +1688,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             bus = MessageBus()
             delivery_store = DeliveryStore(workspace / "delivery.json")
             route_session_store = RouteSessionStore(workspace / "route_sessions.json")
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 delivery_store=delivery_store,
@@ -1601,7 +1727,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             bus = MessageBus()
             delivery_store = DeliveryStore(workspace / "delivery.json")
             route_session_store = RouteSessionStore(workspace / "route_sessions.json")
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 delivery_store=delivery_store,
@@ -1629,8 +1755,13 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 make_inbound("/delete", message_id=9),
             )
             deleted = await asyncio.wait_for(bus.consume_outbound(), timeout=0.2)
+            replacement = route_session_store.get_current_session(inbound.route_key)
 
             self.assertIn("fresh one", deleted.text)
+            self.assertEqual(
+                replacement.session_name,
+                deleted.delivery_policy[EGRESS_SESSION_METADATA_KEY],
+            )
             self.assertFalse(visible_path.exists())
             self.assertFalse(agent_path.exists())
 
@@ -1638,7 +1769,6 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
             self.assertFalse(visible_path.exists())
             self.assertFalse(agent_path.exists())
-            replacement = route_session_store.get_current_session(inbound.route_key)
             self.assertNotEqual(current.session_name, replacement.session_name)
 
     async def test_same_route_messages_are_serialized(self) -> None:
@@ -1648,7 +1778,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             bus = MessageBus()
             delivery_store = DeliveryStore(workspace / "delivery.json")
             route_session_store = RouteSessionStore(workspace / "route_sessions.json")
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 delivery_store=delivery_store,
@@ -1707,7 +1837,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             bus = MessageBus()
             delivery_store = DeliveryStore(workspace / "delivery.json")
             route_session_store = RouteSessionStore(workspace / "route_sessions.json")
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 delivery_store=delivery_store,
@@ -1756,7 +1886,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             ) -> None:
                 captured_events.append((session_name, outbound))
 
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 delivery_store=delivery_store,
@@ -1784,7 +1914,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             bus = MessageBus()
             delivery_store = DeliveryStore(workspace / "delivery.json")
             route_session_store = RouteSessionStore(workspace / "route_sessions.json")
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 delivery_store=delivery_store,

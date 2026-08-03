@@ -4,7 +4,9 @@ import {
     asrState,
     audioState,
     chatState,
+    sessionState,
 } from "../core/store.js";
+import { withSessionQuery } from "../modules/api.js";
 import { buildWavBlob, createAsrAudioCaptureController } from "./asr/audio.js?v=site-public-6";
 import { findAsrProviderStatus, normalizeAsrConfig } from "./asr/config.js";
 import { createVoicePromptQueue } from "./asr/prompts.js?v=site-public-6";
@@ -34,6 +36,7 @@ export function createAsrModule(deps) {
         t: t,
     });
     const realtimeClient = createRealtimeAsrClient({
+        getSessionName: () => sessionState.currentSessionName,
         onEvent: handleRealtimeEvent,
         onUnexpectedClose: handleUnexpectedSocketClose,
         t: t,
@@ -473,7 +476,10 @@ export function createAsrModule(deps) {
 
     async function transcribeAndQueueWavBlob(wavBlob) {
         setRunStatus(t("console.transcribingSpeech"));
-        const response = await fetch("/api/web/asr", {
+        const response = await fetch(withSessionQuery(
+            "/api/web/asr",
+            sessionState.currentSessionName,
+        ), {
             method: "POST",
             headers: {
                 "Content-Type": "audio/wav",

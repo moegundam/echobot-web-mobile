@@ -3,6 +3,7 @@
 from .http import (
     build_http_opener,
     is_private_http_target,
+    is_trusted_private_address,
     open_http_url,
     validate_http_url,
 )
@@ -10,6 +11,7 @@ from .http import (
 __all__ = [
     "build_http_opener",
     "is_private_http_target",
+    "is_trusted_private_address",
     "open_http_url",
     "validate_http_url",
 ]

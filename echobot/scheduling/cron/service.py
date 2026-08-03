@@ -8,6 +8,7 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime
 from pathlib import Path
 
+from ...session_policy import SessionExecutionPolicy
 from .parser import compute_next_run, describe_schedule, normalize_schedule
 from .types import CronJob, CronJobState, CronPayload, CronSchedule, CronStore
 
@@ -74,6 +75,7 @@ class CronService:
         name: str,
         schedule: CronSchedule,
         payload: CronPayload,
+        policy: SessionExecutionPolicy,
         delete_after_run: bool = False,
     ) -> CronJob:
         normalize_schedule(schedule)
@@ -89,6 +91,7 @@ class CronService:
             created_at=now,
             updated_at=now,
             delete_after_run=delete_after_run,
+            policy_snapshot=policy.to_snapshot(),
         )
         async with self._lock:
             self._store.jobs.append(job)

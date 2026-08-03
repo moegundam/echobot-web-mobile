@@ -19,6 +19,7 @@ from echobot.mcp.client import (
     _PinnedNetworkBackend,
     httpx2,
 )
+from echobot.mcp.maintenance_policy import MCPMaintenancePolicy
 from echobot.mcp.models import MCPServerProfile
 from echobot.secrets import SecretMetadata, SecretStoreError, SecretValue
 
@@ -73,11 +74,18 @@ class _FakeTransportFactory(OfficialMCPClientFactory):
             allow_private_network=False,
             stdio_workspace=Path.cwd(),
             allowed_stdio_commands=[],
+            maintenance_policy=MCPMaintenancePolicy(enabled=True),
         )
         self.fake_client = fake_client
 
     @asynccontextmanager
-    async def connect(self, profile: MCPServerProfile):
+    async def connect(
+        self,
+        profile: MCPServerProfile,
+        *,
+        maintenance: bool = False,
+    ):
+        del maintenance
         yield self.fake_client
 
 
@@ -181,6 +189,7 @@ class MCPClientTests(unittest.IsolatedAsyncioTestCase):
             allow_private_network=False,
             stdio_workspace=Path.cwd(),
             allowed_stdio_commands=[],
+            maintenance_policy=MCPMaintenancePolicy(enabled=True, http_scope="public"),
         )
         profile = self._profile(secret_ref="MCP_TOKEN")
         with patch(
@@ -248,6 +257,51 @@ class MCPClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(leaked_value, str(failed.exception))
         self.assertNotIn(leaked_value, repr(failed.exception))
 
+    async def test_maintenance_policy_blocks_disabled_or_wrong_network_scope(self) -> None:
+        disabled_factory = OfficialMCPClientFactory(
+            _SecretStore(),
+            allow_private_network=False,
+            stdio_workspace=Path.cwd(),
+            allowed_stdio_commands=[],
+            maintenance_policy=MCPMaintenancePolicy(enabled=False),
+        )
+        with self.assertRaises(MCPClientError) as disabled:
+            disabled_factory.check_maintenance_access(self._profile())
+        self.assertEqual("maintenance_disabled", disabled.exception.code)
+
+        private_factory = OfficialMCPClientFactory(
+            _SecretStore(),
+            allow_private_network=False,
+            stdio_workspace=Path.cwd(),
+            allowed_stdio_commands=[],
+            maintenance_policy=MCPMaintenancePolicy(enabled=True, http_scope="private"),
+        )
+        with self.assertRaises(MCPClientError) as public_target:
+            private_factory.check_maintenance_access(self._profile(url="https://public.example/mcp"))
+        self.assertEqual("http_url_rejected", public_target.exception.code)
+
+        public_factory = OfficialMCPClientFactory(
+            _SecretStore(),
+            allow_private_network=False,
+            stdio_workspace=Path.cwd(),
+            allowed_stdio_commands=[],
+            maintenance_policy=MCPMaintenancePolicy(enabled=True, http_scope="public"),
+        )
+        with self.assertRaises(MCPClientError) as private_target:
+            public_factory.check_maintenance_access(self._profile(url="http://127.0.0.1:8765/mcp"))
+        self.assertEqual("http_url_rejected", private_target.exception.code)
+        self.assertNotIn("127.0.0.1", str(private_target.exception))
+
+    async def test_maintenance_policy_allows_private_http_only_when_configured(self) -> None:
+        factory = OfficialMCPClientFactory(
+            _SecretStore(),
+            allow_private_network=False,
+            stdio_workspace=Path.cwd(),
+            allowed_stdio_commands=[],
+            maintenance_policy=MCPMaintenancePolicy(enabled=True, http_scope="private"),
+        )
+        factory.check_maintenance_access(self._profile(url="http://127.0.0.1:8765/mcp"))
+
     async def test_http_wire_stream_stops_before_oversized_body_is_buffered(self) -> None:
         inner = _ByteStream([b"1234", b"5678"])
         stream = _BoundedAsyncByteStream(inner, max_bytes=6)
@@ -282,6 +336,38 @@ class MCPClientTests(unittest.IsolatedAsyncioTestCase):
 
         backend._backend.connect_tcp.assert_not_awaited()
 
+    async def test_private_maintenance_backend_rejects_public_dns_answer(self) -> None:
+        backend = _PinnedNetworkBackend(
+            allow_private=True,
+            require_private=True,
+        )
+        backend._backend = AsyncMock()
+        with patch(
+            "echobot.mcp.client.socket.getaddrinfo",
+            return_value=[(2, 1, 6, "", ("8.8.8.8", 8765))],
+        ):
+            with self.assertRaises(OSError):
+                await backend.connect_tcp("mcp.internal", 8765)
+
+        backend._backend.connect_tcp.assert_not_awaited()
+
+    async def test_private_maintenance_backend_connects_to_private_dns_answer(
+        self,
+    ) -> None:
+        backend = _PinnedNetworkBackend(
+            allow_private=True,
+            require_private=True,
+        )
+        backend._backend = AsyncMock()
+        backend._backend.connect_tcp.return_value = object()
+        with patch(
+            "echobot.mcp.client.socket.getaddrinfo",
+            return_value=[(2, 1, 6, "", ("10.0.0.5", 8765))],
+        ):
+            await backend.connect_tcp("mcp.internal", 8765)
+
+        backend._backend.connect_tcp.assert_awaited_once()
+
     async def test_stdio_requires_allowed_executable_and_workspace_cwd(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             workspace = Path(temp_dir) / "workspace"
@@ -294,6 +380,10 @@ class MCPClientTests(unittest.IsolatedAsyncioTestCase):
                 allow_private_network=False,
                 stdio_workspace=workspace,
                 allowed_stdio_commands=[command],
+                maintenance_policy=MCPMaintenancePolicy(
+                    enabled=True,
+                    stdio_enabled=True,
+                ),
             )
             profile = self._profile(
                 transport="stdio",
@@ -339,6 +429,60 @@ class MCPClientTests(unittest.IsolatedAsyncioTestCase):
                 async with factory.connect(escaped_cwd):
                     pass
             self.assertEqual("stdio_cwd_rejected", cwd_error.exception.code)
+
+    async def test_stdio_maintenance_requires_policy_and_allowlist(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir) / "workspace"
+            workspace.mkdir()
+            command = workspace / "server"
+            command.write_text("#!/bin/sh\n", encoding="utf-8")
+            command.chmod(0o700)
+            profile = self._profile(
+                transport="stdio",
+                url="",
+                command=str(command),
+                cwd=str(workspace),
+            )
+
+            disabled_stdio_factory = OfficialMCPClientFactory(
+                _SecretStore(),
+                allow_private_network=False,
+                stdio_workspace=workspace,
+                allowed_stdio_commands=[command],
+                maintenance_policy=MCPMaintenancePolicy(
+                    enabled=True,
+                    stdio_enabled=False,
+                ),
+            )
+            with self.assertRaises(MCPClientError) as disabled_stdio:
+                disabled_stdio_factory.check_maintenance_access(profile)
+            self.assertEqual("maintenance_disabled", disabled_stdio.exception.code)
+
+            enabled_stdio_factory = OfficialMCPClientFactory(
+                _SecretStore(),
+                allow_private_network=False,
+                stdio_workspace=workspace,
+                allowed_stdio_commands=[command],
+                maintenance_policy=MCPMaintenancePolicy(
+                    enabled=True,
+                    stdio_enabled=True,
+                ),
+            )
+            enabled_stdio_factory.check_maintenance_access(profile)
+
+            not_allowlisted = OfficialMCPClientFactory(
+                _SecretStore(),
+                allow_private_network=False,
+                stdio_workspace=workspace,
+                allowed_stdio_commands=[],
+                maintenance_policy=MCPMaintenancePolicy(
+                    enabled=True,
+                    stdio_enabled=True,
+                ),
+            )
+            with self.assertRaises(MCPClientError) as rejected:
+                not_allowlisted.check_maintenance_access(profile)
+            self.assertEqual("stdio_command_rejected", rejected.exception.code)
 
     async def test_stdio_guard_rejects_oversized_line_before_forwarding(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

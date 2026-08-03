@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any
+from collections.abc import Awaitable, Callable
 
 from ..attachments import AttachmentStore
 from .base import BaseChannel
@@ -14,6 +14,11 @@ from .types import OutboundMessage
 
 logger = logging.getLogger(__name__)
 _CHANNEL_STARTUP_TIMEOUT_SECONDS = 30.0
+OutboundGuard = Callable[[OutboundMessage], Awaitable[bool]]
+
+
+async def _deny_outbound_without_policy(_message: OutboundMessage) -> bool:
+    return False
 
 
 class ChannelStartupError(RuntimeError):
@@ -30,10 +35,12 @@ class ChannelManager:
         bus: MessageBus,
         *,
         attachment_store: AttachmentStore | None = None,
+        outbound_guard: OutboundGuard | None = None,
     ) -> None:
         self.config = config
         self.bus = bus
         self.attachment_store = attachment_store
+        self.outbound_guard = outbound_guard or _deny_outbound_without_policy
         self.channels: dict[str, BaseChannel] = {}
         self._channel_tasks: dict[str, asyncio.Task[None]] = {}
         self._dispatch_task: asyncio.Task[None] | None = None
@@ -171,6 +178,14 @@ class ChannelManager:
             await self._send_outbound(message)
 
     async def _send_outbound(self, message: OutboundMessage) -> None:
+        try:
+            allowed = await self.outbound_guard(message)
+        except Exception:
+            logger.exception("Outbound policy guard failed")
+            return
+        if not allowed:
+            logger.info("Outbound policy guard suppressed channel delivery")
+            return
         channel = self.channels.get(message.address.channel)
         if channel is None:
             logger.warning("Unknown outbound channel: %s", message.address.channel)

@@ -5,8 +5,9 @@ from typing import Any
 
 from ...orchestration import ConversationTurnRuntime
 from ...orchestration.turn_runtime import apply_session_policy
-from ...runtime.session_policy import SessionExecutionPolicy
+from ...session_policy import SessionExecutionPolicy
 from .runtime_profile_applier import build_chat_model_provider
+from .session_execution_policy import resolve_session_execution_policy
 from .runtime_profile_composer import (
     llm_runtime_profile,
     model_profile_id_for_role,
@@ -21,10 +22,15 @@ async def resolve_session_turn_runtime(
 ) -> ConversationTurnRuntime:
     context = getattr(runtime, "context", None)
     if context is None:
-        return ConversationTurnRuntime()
+        return ConversationTurnRuntime(
+            policy=SessionExecutionPolicy(privacy_mode=True),
+        )
 
     live_override = await _session_override(runtime, session_name)
-    session_policy = SessionExecutionPolicy.from_override(live_override)
+    _resolved_name, session_policy = await resolve_session_execution_policy(
+        runtime,
+        session_name,
+    )
     runtime_bindings = await runtime_bindings_for_role(runtime, role_name)
     bound_profile_id = await model_profile_id_for_role(runtime, role_name)
     llm_profile_id = str(
@@ -62,6 +68,19 @@ async def resolve_session_turn_runtime(
         ),
         session_policy,
     )
+
+
+async def resolve_scheduled_turn_runtime(
+    runtime,
+    session_name: str,
+) -> ConversationTurnRuntime:
+    context = getattr(runtime, "context", None)
+    if context is None:
+        return ConversationTurnRuntime(
+            policy=SessionExecutionPolicy(privacy_mode=True),
+        )
+    role_name = await context.coordinator.current_role_name(session_name)
+    return await resolve_session_turn_runtime(runtime, session_name, role_name)
 
 
 async def _session_override(runtime, session_name: str) -> dict[str, Any]:

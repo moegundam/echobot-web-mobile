@@ -176,11 +176,13 @@ git diff --check
 
 ### 尚未完成
 
+Admin discovery/live-health transport policy 已在 [Session Privacy Enforcement PR4.2](./privacy-speech-mcp-gateway-pr4-2-2026-08-03.md) 實作；本文件仍是 native MCP 執行契約的 PR3 紀錄。
+
 - Admin MCP profile 管理 UI。
 - OAuth/dynamic client registration；PR3 HTTP auth 只支援由 `secret_ref` 解析的 Bearer token。
 - MCP resources、prompts、sampling、roots、image/audio content。
 - 多 process 同時寫入相同 profile JSON；目前 production 仍建議單一 EchoBot worker，後續持久層再升級。
-- PR4 OS keyring 與完整 Privacy Mode provider routing。
+- PR4.3 OS keyring、secret reference 與 trace sanitizer。
 
 ## English version
 
@@ -301,10 +303,12 @@ Local results on 2026-08-03:
 
 ### Not Yet Implemented
 
+The Admin discovery/live-health transport policy is implemented in [Session Privacy Enforcement PR4.2](./privacy-speech-mcp-gateway-pr4-2-2026-08-03.md). This document remains the PR3 native MCP execution contract.
+
 - Admin MCP profile management UI.
 - OAuth or dynamic client registration; PR3 HTTP auth supports Bearer tokens resolved through `secret_ref` only.
 - MCP resources, prompts, sampling, roots, or image/audio content.
 - Multi-process writes to one profile JSON file; production remains single-worker until the persistence layer is upgraded.
-- PR4 OS keyring and complete Privacy Mode provider routing.
+- PR4.3 OS keyring, secret references, and trace sanitization.
 
 References: [official MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk), [MCP package](https://pypi.org/project/mcp/).

@@ -488,11 +488,18 @@ class FakeASRService:
             ],
         )
 
-    async def transcribe_wav_bytes(self, audio_bytes: bytes) -> TranscriptionResult:
+    async def transcribe_wav_bytes(
+        self,
+        audio_bytes: bytes,
+        *,
+        policy=None,
+    ) -> TranscriptionResult:
+        del policy
         text = f"voice-{len(audio_bytes)}" if audio_bytes else ""
         return TranscriptionResult(text=text, language="zh")
 
-    async def create_realtime_session(self) -> FakeRealtimeASRSession:
+    async def create_realtime_session(self, *, policy=None) -> FakeRealtimeASRSession:
+        del policy
         return FakeRealtimeASRSession()
 
     async def set_selected_asr_provider(self, provider_name: str) -> None:

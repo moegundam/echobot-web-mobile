@@ -35,6 +35,14 @@ flowchart LR
 - 所有 channel 都有 subscriber 時，新增 channel 會明確拒絕，不做無界成長。
 - 適用單 process / 單 worker；不宣稱跨 worker delivery。
 
+### Gateway 與 Stage 的分離邊界
+
+- Stage event 是登入後的 user/session scoped 顯示資料；Session 開啟 Privacy Mode 時仍可留在本機 Stage。
+- Telegram、Discord、QQ 等外部 outbound 是另一條資料流，不能因 Stage publish 成功就視為允許外送。
+- Gateway 在進 queue 前寫入 Session policy snapshot，`ChannelManager` 在 adapter `send()` 前再讀一次目前 policy，兩者取較嚴格者。
+- 缺少 policy marker、user scope 解析失敗或目前 Session 已切成 Private 時，外部 adapter 不會收到訊息。
+- 完整規則見 [Session Privacy Enforcement PR4.2](../implementation/privacy-speech-mcp-gateway-pr4-2-2026-08-03.md)。
+
 ### Redis Streams adapter
 
 - 每個 user/session 產生獨立 SHA-256 component key；Redis key 不含原始 email 或 Session name。
@@ -70,6 +78,10 @@ Producers publish through the Stage Event API and the `StageEventBrokerProtocol`
 ### Current In-Memory Default
 
 Each user/session has independent history and subscribers. Channel count is bounded with idle LRU eviction, and capacity is rejected when every channel is active. This implementation is for one process/worker and does not claim cross-worker delivery.
+
+### Gateway Separation Boundary
+
+Stage events are authenticated user/session display data and may remain local while Privacy Mode is enabled. External Telegram, Discord, or QQ delivery is a separate flow. Gateway stamps a Session policy snapshot before queueing and `ChannelManager` resolves the current policy again immediately before adapter `send()`, using the stricter result. Missing proof, scope-resolution errors, or a newly Private Session deny external delivery. See [Session Privacy Enforcement PR4.2](../implementation/privacy-speech-mcp-gateway-pr4-2-2026-08-03.md).
 
 ### Redis Adapter And Remaining Gates
 

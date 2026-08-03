@@ -39,6 +39,10 @@ class ValidatedRedirectHandler(HTTPRedirectHandler):
             allow_private=self._allow_private,
             require_private=self._require_private,
         )
+        if self._require_private and not _same_http_origin(req.full_url, newurl):
+            raise ValueError(
+                "Private-network redirects must remain on the configured origin",
+            )
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -171,10 +175,38 @@ def open_http_url(
             allow_private=allow_private,
             require_private=require_private,
         )
+        if require_private and not _same_http_origin(str(raw_url), str(final_url)):
+            raise ValueError(
+                "Private-network response changed the configured origin",
+            )
     except ValueError:
         response.close()
         raise
     return response
+
+
+def _same_http_origin(first_url: str, second_url: str) -> bool:
+    first = urlparse(str(first_url))
+    second = urlparse(str(second_url))
+    return (
+        first.scheme.lower(),
+        (first.hostname or "").lower().rstrip("."),
+        _effective_port(first),
+    ) == (
+        second.scheme.lower(),
+        (second.hostname or "").lower().rstrip("."),
+        _effective_port(second),
+    )
+
+
+def _effective_port(parsed) -> int | None:
+    if parsed.port is not None:
+        return parsed.port
+    if parsed.scheme.lower() == "http":
+        return 80
+    if parsed.scheme.lower() == "https":
+        return 443
+    return None
 
 
 def build_http_opener(
@@ -241,6 +273,11 @@ def is_private_only_http_target(hostname: str) -> bool:
     except ValueError:
         return _hostname_resolves_only_to_private_addresses(host)
     return _is_trusted_private_address(address)
+
+
+def is_trusted_private_address(value: object) -> bool:
+    """Return whether an address is loopback, RFC1918, or IPv6 ULA."""
+    return _is_trusted_private_address_value(value)
 
 
 def _hostname_resolves_only_to_private_addresses(hostname: str) -> bool:

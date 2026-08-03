@@ -6,6 +6,7 @@ from .client import (
     MCPClientProtocol,
     OfficialMCPClientFactory,
 )
+from .maintenance_policy import MCPMaintenancePolicy
 from .manager import MCPHealthSnapshot, MCPRuntimeManager
 from .models import (
     MCPAllowedTool,
@@ -23,6 +24,7 @@ __all__ = [
     "MCPClientProtocol",
     "MCPDiscoveredTool",
     "MCPHealthSnapshot",
+    "MCPMaintenancePolicy",
     "MCPProfileConflictError",
     "MCPProfileRepository",
     "MCPProfileValidationError",

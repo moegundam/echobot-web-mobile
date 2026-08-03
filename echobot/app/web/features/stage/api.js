@@ -1,4 +1,4 @@
-import { requestJson, responseToError } from "../../modules/api.js";
+import { requestJson, responseToError, withSessionQuery } from "../../modules/api.js";
 
 
 export async function fetchStageTargets() {
@@ -17,7 +17,10 @@ export async function fetchStageWebConfig() {
 
 
 export async function synthesizeStageTts(requestBody, options = {}) {
-    const response = await fetch("/api/web/tts", {
+    const response = await fetch(withSessionQuery(
+        "/api/web/tts",
+        options.sessionName,
+    ), {
         method: "POST",
         headers: {
             "Content-Type": "application/json",

@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from ...channels import InboundMessage, get_channel_definition
 from ...channels.types import ChannelAddress
+from ...gateway import trusted_shared_session_metadata
 from ...runtime.sessions import normalize_session_name
 from ..services.channel_config import channel_config_payload
 from ..services.channel_owner_scope import channel_owner_scope
@@ -151,10 +152,10 @@ async def publish_local_channel_test_message(
             ),
             sender_id=request.sender_id,
             text=request.text,
-            metadata={
-                "local_test": True,
-                "session_name": session_name,
-            },
+            metadata=trusted_shared_session_metadata(
+                session_name,
+                metadata={"local_test": True},
+            ),
         )
     )
     return {
@@ -214,12 +215,14 @@ async def receive_discord_webhook(
             ),
             sender_id=request.user_id,
             text=request.text,
-            metadata={
-                "username": request.username,
-                "discord_user_id": request.user_id,
-                "webhook": True,
-                "session_name": session_name,
-            },
+            metadata=trusted_shared_session_metadata(
+                session_name,
+                metadata={
+                    "username": request.username,
+                    "discord_user_id": request.user_id,
+                    "webhook": True,
+                },
+            ),
         )
     )
     return {

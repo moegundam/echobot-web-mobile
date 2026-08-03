@@ -6,9 +6,9 @@
 
 本文件記錄 PR4.1 已實作的 Session Privacy Mode 核心。它只涵蓋 Session 對話 LLM、Agent tool context、持久 job、重試、等待使用者續答與工具核准續跑。
 
-下列項目不屬於 PR4.1 完成範圍，仍由後續階段處理：
+下列項目不屬於 PR4.1 完成範圍：
 
-- PR4.2：ASR/TTS、排程、Gateway outbound、MCP maintenance 與 Open WebUI 整合驗證。
+- PR4.2：ASR/TTS、排程、Gateway outbound、MCP maintenance 與 Open WebUI 強制邊界已另記錄於 [Session Privacy Enforcement PR4.2](./privacy-speech-mcp-gateway-pr4-2-2026-08-03.md)。
 - PR4.3：OS keyring、secret reference 遷移與 trace sanitizer。
 
 ### 使用方式
@@ -89,9 +89,9 @@ python -m pytest
 
 This document records the implemented PR4.1 Session Privacy Mode core. It covers Session conversation LLMs, Agent tool context, durable jobs, retries, user-input continuation, and tool-approval resume.
 
-The following work is outside PR4.1 and remains assigned to later phases:
+The following work is outside PR4.1:
 
-- PR4.2: ASR/TTS, schedules, Gateway outbound delivery, MCP maintenance, and Open WebUI integration verification.
+- PR4.2 speech, schedule, Gateway, MCP-maintenance, and Open WebUI enforcement is recorded separately in [Session Privacy Enforcement PR4.2](./privacy-speech-mcp-gateway-pr4-2-2026-08-03.md).
 - PR4.3: OS keyring, secret-reference migration, and trace sanitization.
 
 ### Usage

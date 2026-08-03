@@ -22,6 +22,7 @@ from .approvals import (
     tool_arguments_sha256,
 )
 from .policy import (
+    bind_tool_execution_context,
     ToolDescriptor,
     ToolExecutionContext,
     ToolPolicy,
@@ -194,7 +195,8 @@ class ToolRegistry:
             return policy_result
 
         try:
-            output = await tool.run(arguments)
+            with bind_tool_execution_context(self._execution_context):
+                output = await tool.run(arguments)
         except Exception as exc:
             return self._error_result(tool_call, str(exc))
 

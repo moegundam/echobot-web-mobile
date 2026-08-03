@@ -9,7 +9,7 @@ from ..agent import AgentCore, AgentRunResult
 from ..commands.bindings import CliCommandContext, dispatch_cli_command
 from ..memory import ReMeLightSupport
 from ..models import LLMMessage
-from ..orchestration import ConversationCoordinator
+from ..orchestration import ConversationCoordinator, ConversationTurnRuntime
 from ..runtime.bootstrap import (
     RuntimeOptions,
     build_runtime_context,
@@ -22,6 +22,7 @@ from ..runtime.scheduled_tasks import (
 from ..runtime.session_runner import SessionAgentRunner
 from ..runtime.session_service import SessionService
 from ..runtime.sessions import ChatSession, SessionStore
+from ..scheduling.heartbeat import HeartbeatRuntimeContext
 from ..runtime.turns import run_agent_turn
 from ..skill_support import SkillRegistry
 from ..tools import ToolRegistry
@@ -199,6 +200,9 @@ async def _main_async(args: argparse.Namespace) -> None:
             "heartbeat",
             "Periodic check-in",
         )
+        context.heartbeat_service.runtime_resolver = (
+            _build_cli_heartbeat_runtime_resolver(context, command_context)
+        )
 
     print_help(
         tool_registry=tool_registry,
@@ -214,6 +218,7 @@ async def _main_async(args: argparse.Namespace) -> None:
         context.cron_service.on_job = _build_cron_job_executor(
             context.session_runner,
             coordinator,
+            context,
         )
         await context.cron_service.start()
         if context.heartbeat_service is not None:
@@ -335,11 +340,14 @@ def main(argv: list[str] | None = None) -> None:
 def _build_cron_job_executor(
     session_runner: SessionAgentRunner,
     coordinator: ConversationCoordinator,
+    context,
 ):
     return build_shared_cron_job_executor(
         session_runner,
         coordinator,
         _notify_cli_schedule,
+        turn_runtime_resolver=_build_cli_turn_runtime_resolver(context),
+        owner_user_id=context.owner_user_id,
     )
 
 
@@ -347,11 +355,48 @@ def _build_heartbeat_executor(session_runner: SessionAgentRunner):
     return build_shared_heartbeat_executor(session_runner)
 
 
+def _build_cli_turn_runtime_resolver(context):
+    async def resolve(_session_name: str) -> ConversationTurnRuntime:
+        return _cli_turn_runtime(context)
+
+    return resolve
+
+
+def _build_cli_heartbeat_runtime_resolver(context, command_context):
+    async def resolve() -> HeartbeatRuntimeContext:
+        return HeartbeatRuntimeContext(
+            session_name=command_context.session_name,
+            turn_runtime=_cli_turn_runtime(context),
+        )
+
+    return resolve
+
+
+def _cli_turn_runtime(context) -> ConversationTurnRuntime:
+    provider = context.agent.provider
+    return ConversationTurnRuntime(
+        agent_provider=provider,
+        decision_provider=(
+            context.decision_provider
+            if context.dedicated_decision_provider
+            else provider
+        ),
+        roleplay_provider=(
+            context.roleplay_provider
+            if context.dedicated_roleplay_provider
+            else provider
+        ),
+        temperature=context.default_temperature,
+        max_tokens=context.default_max_tokens,
+    )
+
+
 async def _notify_cli_schedule(
     _session_name: str,
     kind: str,
     title: str,
     content: str,
+    _policy,
 ) -> None:
     await _build_schedule_notifier(kind, title)(content)
 

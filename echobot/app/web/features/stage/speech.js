@@ -50,7 +50,10 @@ export function createStageSpeechController({
 
         try {
             onStatus("stage.status.tts");
-            const audioBlob = await synthesizeStageTts(stageTtsRequestBody(spokenText));
+            const audioBlob = await synthesizeStageTts(
+                stageTtsRequestBody(spokenText),
+                { sessionName: playbackSessionName },
+            );
             if (
                 currentPlaybackToken !== playbackToken
                 || playbackSessionName !== getSessionName()

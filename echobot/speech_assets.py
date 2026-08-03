@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 import shutil
 import sys
@@ -9,6 +10,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -19,6 +21,14 @@ CancelledErrorFactory = Callable[[], Exception] | None
 _DOWNLOAD_PROGRESS_UPDATE_INTERVAL_SECONDS = 1.0
 _DOWNLOAD_PROGRESS_PERCENT_STEP = 10.0
 _PROGRESS_OUTPUT_LOCK = threading.Lock()
+
+
+@dataclass(frozen=True, slots=True)
+class DownloadArtifact:
+    source_url: str
+    resolved_url: str
+    sha256: str
+    size_bytes: int
 
 
 def relative_to_root(path: Path, root_dir: Path) -> str:
@@ -63,10 +73,18 @@ def _is_within_directory(path: Path, root: Path) -> bool:
     return True
 
 
-def write_download_metadata(path: Path, *, name: str, source_url: str) -> None:
+def write_download_metadata(
+    path: Path,
+    *,
+    name: str,
+    artifact: DownloadArtifact,
+) -> None:
     payload = {
         "name": name,
-        "source_url": source_url,
+        "source_url": artifact.source_url,
+        "resolved_final_url": artifact.resolved_url,
+        "sha256": artifact.sha256,
+        "size_bytes": artifact.size_bytes,
         "downloaded_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
     path.write_text(
@@ -96,18 +114,23 @@ def download_file(
     cancelled_error_factory: CancelledErrorFactory = None,
     chunk_size: int = 64 * 1024,
     progress_label: str | None = None,
-) -> None:
+    expected_sha256: str | None = None,
+) -> DownloadArtifact:
     url = validate_http_url(
         url,
         field_name="download URL",
         allow_private=allow_private,
     )
     destination.parent.mkdir(parents=True, exist_ok=True)
+    normalized_expected_sha256 = _normalize_expected_sha256(expected_sha256)
+    digest = hashlib.sha256()
+    size_bytes = 0
     with open_http_url(
         url,
         timeout_seconds=timeout_seconds,
         allow_private=allow_private,
     ) as response:
+        resolved_url = str(getattr(response, "geturl", lambda: url)())
         reporter = _DownloadProgressReporter(
             progress_label or file_name_from_url(url),
             total_bytes=_content_length_from_response(response),
@@ -123,8 +146,36 @@ def download_file(
                 if not chunk:
                     break
                 handle.write(chunk)
+                digest.update(chunk)
+                size_bytes += len(chunk)
                 reporter.advance(len(chunk))
         reporter.complete()
+    actual_sha256 = digest.hexdigest()
+    if (
+        normalized_expected_sha256 is not None
+        and actual_sha256 != normalized_expected_sha256
+    ):
+        destination.unlink(missing_ok=True)
+        raise ValueError("Downloaded speech model failed SHA-256 verification")
+    return DownloadArtifact(
+        source_url=url,
+        resolved_url=resolved_url,
+        sha256=actual_sha256,
+        size_bytes=size_bytes,
+    )
+
+
+def _normalize_expected_sha256(value: str | None) -> str | None:
+    if value is None:
+        return None
+    normalized = str(value).strip().lower()
+    if normalized.startswith("sha256:"):
+        normalized = normalized.removeprefix("sha256:")
+    if len(normalized) != 64 or any(
+        character not in "0123456789abcdef" for character in normalized
+    ):
+        raise ValueError("Expected speech model SHA-256 is invalid")
+    return normalized
 
 
 @contextmanager
