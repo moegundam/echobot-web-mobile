@@ -31,6 +31,7 @@
 | 資料庫 | [PostgreSQL migration](./database/postgresql-migration.md) | production migration 設計；完成 runtime cutover 前不是現行 store |
 | 產品整合 | [Web/Mobile integration plan](./implementation/echobot-web-mobile-integration-plan.md) | 原始整合規劃；以現行 README/API 為準 |
 | 參考專案 | [Open-LLM-VTuber gap](./implementation/open-llm-vtuber-reference-gap.md) | 借鑑方向，不代表搬入其 backend |
+| 參考專案 | [OpenHuman PR0 reference record](./implementation/openhuman-reference-pr0-2026-08-03.md) | 強化路線與 GPL/MIT 隔離紀錄；不代表後續 phase 已完成 |
 
 ### 歷史工程紀錄
 
@@ -82,6 +83,7 @@ This is the single entrypoint for public repository documentation. Choose docume
 | Database | [PostgreSQL migration](./database/postgresql-migration.md) | Production migration design; not the active store before runtime cutover |
 | Product integration | [Web/Mobile integration plan](./implementation/echobot-web-mobile-integration-plan.md) | Original integration plan; current README/API behavior takes precedence |
 | Reference project | [Open-LLM-VTuber gap](./implementation/open-llm-vtuber-reference-gap.md) | Borrowed design direction, not an imported backend |
+| Reference project | [OpenHuman PR0 reference record](./implementation/openhuman-reference-pr0-2026-08-03.md) | Hardening roadmap and GPL/MIT separation record; later phases are not implied complete |
 
 ### Historical Engineering Records
 
