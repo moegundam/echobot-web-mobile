@@ -57,17 +57,46 @@
 | 操作說明 | 手機 Stage |
 | ![Operation guide](./docs/assets/screenshots/operation-guide.png) | ![Mobile Stage](./docs/assets/screenshots/stage-mobile.png) |
 
-## 上游來源與引用
+## 整合範圍、來源與致謝
 
-| 類型 | 專案 | 本版本使用方式 |
-|---|---|---|
-| 上游主專案 | [KdaiP/EchoBot](https://github.com/KdaiP/EchoBot) | 本 repo 的主體來源、Agent/runtime/WebUI/Live2D/ASR/TTS/Channel 基礎 |
-| 互動設計參考 | [Open-LLM-VTuber/Open-LLM-VTuber](https://github.com/Open-LLM-VTuber/Open-LLM-VTuber) | 僅作 Live2D、語音互動、VTuber UX 參考，不搬整套 backend |
-| 原始授權 | MIT License | 保留原始 `LICENSE`；原始 copyright 屬於 KdaiP，本 fork 的新增修改由 `moegundam` 維護 |
+先用下表區分「真正放進本 repo 的程式／依賴」、「只作設計參考」與「透過 API 或設定接上的外部服務」。這個區分也避免把參考專案誤寫成已整合的 backend。
 
-如果後續引用新的第三方專案、模型、素材或文件，必須在 README、對應文件或素材目錄中標示來源、授權與用途。
+| 分類 | 專案或服務 | 是否放進本 repo | 本版本的實際關係 |
+|---|---|---:|---|
+| 實作基底 | [KdaiP/EchoBot](https://github.com/KdaiP/EchoBot) | 是 | 本 repo 從 EchoBot 延伸；保留其 Python/FastAPI、Agent、Web、Live2D、ASR/TTS 與 Channel 基礎。 |
+| 互動設計參考 | [Open-LLM-VTuber/Open-LLM-VTuber](https://github.com/Open-LLM-VTuber/Open-LLM-VTuber) | 否 | 參考 Live2D、語音互動、ASR/TTS 與 VTuber UX；沒有合併其 backend、測試或資產。 |
+| 架構能力參考 | [tinyhumansai/openhuman](https://github.com/tinyhumansai/openhuman) | 否 | 參考 durable run、scoped memory、模型路由、MCP、隱私模式與核准流程；沒有加入其 source、測試、資產、submodule 或 runtime dependency。OpenHuman 目前是 GPL-3.0，本 repo 維持 MIT，因此明確採 reference-only 邊界。 |
+| 實際 runtime dependency | [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) | 是 | 原生 MCP client 使用官方 `mcp==2.0.0`；EchoBot 自己負責 profile、discovery、allowlist、secret reference、policy 與 approval 邊界。 |
+| 操作員工具入口 | [Open WebUI](https://github.com/open-webui/open-webui) | 否 | 透過 EchoBot narrow OpenAPI bridge 對接；Open WebUI 不被 vendored，也不取代 EchoBot Stage、Console、Admin 或 Channel gateway。 |
+| 部署與登入 | [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) / Access | 否 | 透過 HTTPS、trusted-user header 與 Access policy 接入；不把 Cloudflare runtime 放進 repo。 |
+| 外部通訊 | Telegram / Discord | 否 | 透過 bot API / gateway adapter 接入；token 只留在本機 secret 或環境設定，不進 Git。 |
+| 模型服務 | LiteLLM / Ollama / vLLM / OpenAI-compatible API | 否 | 透過 provider endpoint 與 model profile 接入；模型權重與服務本身不打包在 EchoBot image。 |
 
-本專案保留 EchoBot 作為主架構，不直接合併 [Open-LLM-VTuber/Open-LLM-VTuber](https://github.com/Open-LLM-VTuber/Open-LLM-VTuber) 後端。Open-LLM-VTuber 目前只作為 Live2D、ASR/TTS、VTuber 互動體驗與桌寵式介面的參考來源。
+### 本版本實際新增與重整
+
+- 新增 Stage、Messenger、Console、Admin 四層入口，並保留 `/web` 相容入口。
+- 以 Session 作為 runtime 核心，串接 Character、LLM、Voice、Live2D、Channel entry 與 conversation state。
+- 新增三語 i18n、手機/平板/桌面顯示模式、Stage Event Broker、Telegram/Discord smoke 與 Open WebUI narrow bridge。
+- 新增 LLM、Voice、Live2D、Character package、Session Memory v2、Privacy Mode、Tool Policy、Durable Run 與原生 MCP 管理能力。
+- 新增部署、架構、API、操作、故障排除、公開安全掃描與 CI 文件，讓目前狀態與尚未完成的邊界可被查證。
+
+### 明確不包含的內容
+
+- 不建立第二套 Open-LLM-VTuber 或 OpenHuman backend。
+- 不複製或改寫 OpenHuman 的 GPL-3.0 source、測試、資產或產生碼到本 MIT repo。
+- 不把 bot token、API key、Cloudflare token、Open WebUI token、模型權重或本機 `.echobot/` 資料提交到 Git。
+- Live2D 素材、模型權重、語音 provider、平台 bot 與外部服務各自有授權或服務條款，不因本 repo 的 MIT License 自動取得使用權。
+
+### 感謝
+
+感謝以下專案的維護者與貢獻者，讓 EchoBot Web/Mobile 版能在既有基礎上持續改善：
+
+- 感謝 [KdaiP/EchoBot](https://github.com/KdaiP/EchoBot) 提供主體架構與原始 MIT 授權。
+- 感謝 [Open-LLM-VTuber](https://github.com/Open-LLM-VTuber/Open-LLM-VTuber) 提供 Live2D 與語音互動體驗方面的參考。
+- 感謝 [OpenHuman](https://github.com/tinyhumansai/openhuman) 提供 durable runs、MCP、memory 與 privacy workflow 的架構啟發；本 repo 僅採用概念與公開行為層級的參考，不代表程式碼整合或專案背書。
+- EchoBot 上游 README 另列有 [nanobot](https://github.com/HKUDS/nanobot)、[CoPaw](https://github.com/agentscope-ai/CoPaw) 與 [AstrBot](https://github.com/AstrBotDevs/AstrBot) 等致謝來源；本 fork 保留上游 provenance，新增內容仍以本 README 與文件中的分類為準。
+
+如果後續引用新的第三方專案、模型、素材或文件，必須在 README、對應文件或素材目錄中標示來源、授權與用途。上述致謝不表示第三方專案替本 repo 背書，也不改變各自的授權條款。
 
 ## 功能細節
 

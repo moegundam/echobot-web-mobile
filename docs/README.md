@@ -28,6 +28,7 @@
 | 資料 | [Session store backends](./database/session-store-backends.md) | JSONL / SQLite repository 行為 |
 | 安全 | [Secret storage](./security/secret-storage.md) | secret 的位置、遮罩、遷移與禁止事項 |
 | 安全 | [Container vulnerability policy](./security/container-vulnerability-policy.md) | SBOM、Trivy 與 exception gate |
+| 專案來源 | [Integrations and acknowledgements](./implementation/integrations-and-acknowledgements-2026-08-04.md) | 實際依賴、參考專案、外部服務、授權邊界與致謝 |
 
 ### 參考/規劃
 
@@ -86,6 +87,7 @@ This is the single entrypoint for public repository documentation. Choose docume
 | Data | [Session store backends](./database/session-store-backends.md) | JSONL / SQLite repository behavior |
 | Security | [Secret storage](./security/secret-storage.md) | Secret locations, masking, migration, and prohibitions |
 | Security | [Container vulnerability policy](./security/container-vulnerability-policy.md) | SBOM, Trivy, and exception gates |
+| Project provenance | [Integrations and acknowledgements](./implementation/integrations-and-acknowledgements-2026-08-04.md) | Actual dependencies, reference projects, external services, license boundaries, and acknowledgements |
 
 ### Reference / Planning
 

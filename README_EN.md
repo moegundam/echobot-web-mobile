@@ -57,17 +57,46 @@ Based on the currently verifiable pages, APIs, tests, documentation, and smoke s
 | Operation guide | Mobile Stage |
 | ![Operation guide](./docs/assets/screenshots/operation-guide.png) | ![Mobile Stage](./docs/assets/screenshots/stage-mobile.png) |
 
-## Upstream Sources And Attribution
+## Integration Scope, Sources, And Acknowledgements
 
-| Type | Project | How this edition uses it |
-|---|---|---|
-| Upstream base | [KdaiP/EchoBot](https://github.com/KdaiP/EchoBot) | Main repository source for Agent/runtime/WebUI/Live2D/ASR/TTS/Channel foundations |
-| Interaction reference | [Open-LLM-VTuber/Open-LLM-VTuber](https://github.com/Open-LLM-VTuber/Open-LLM-VTuber) | Reference only for Live2D, voice interaction, and VTuber UX; its backend is not merged |
-| Original license | MIT License | The original `LICENSE` is preserved; original copyright belongs to KdaiP, and this fork's additions are maintained by `moegundam` |
+The table below separates code and dependencies actually included in this repository from design references and external services connected through APIs or configuration. This prevents a reference project from being mistaken for an imported backend.
 
-Any future third-party project, model, asset, or document reference must state its source, license, and purpose in the README, the relevant documentation, or the asset directory.
+| Category | Project or service | Included in this repo | Actual relationship in this edition |
+|---|---|---:|---|
+| Implementation base | [KdaiP/EchoBot](https://github.com/KdaiP/EchoBot) | Yes | This repository extends EchoBot and preserves its Python/FastAPI, Agent, Web, Live2D, ASR/TTS, and Channel foundation. |
+| Interaction reference | [Open-LLM-VTuber/Open-LLM-VTuber](https://github.com/Open-LLM-VTuber/Open-LLM-VTuber) | No | Reference for Live2D, voice interaction, ASR/TTS, and VTuber UX; its backend, tests, and assets are not merged. |
+| Architecture reference | [tinyhumansai/openhuman](https://github.com/tinyhumansai/openhuman) | No | Reference for durable runs, scoped memory, model routing, MCP, privacy mode, and approval workflows; no source, tests, assets, submodule, or runtime dependency is added. OpenHuman currently uses GPL-3.0, so this repository keeps an explicit reference-only boundary while remaining MIT. |
+| Actual runtime dependency | [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) | Yes | The native MCP client uses the official `mcp==2.0.0` package. EchoBot owns the profile, discovery, allowlist, secret-reference, policy, and approval boundaries. |
+| Operator tool entry | [Open WebUI](https://github.com/open-webui/open-webui) | No | Connected through EchoBot's narrow OpenAPI bridge; Open WebUI is not vendored and does not replace EchoBot Stage, Console, Admin, or Channel gateways. |
+| Deployment and login | [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) / Access | No | Connected through HTTPS, trusted-user headers, and Access policy; Cloudflare runtime is not bundled in this repository. |
+| External messaging | Telegram / Discord | No | Connected through bot APIs and gateway adapters; tokens remain in local secrets or environment configuration and never enter Git. |
+| Model services | LiteLLM / Ollama / vLLM / OpenAI-compatible APIs | No | Connected through provider endpoints and model profiles; model weights and provider services are not bundled in the EchoBot image. |
 
-EchoBot remains the implementation base. [Open-LLM-VTuber/Open-LLM-VTuber](https://github.com/Open-LLM-VTuber/Open-LLM-VTuber) is not merged into this backend. It is used only as a reference for Live2D, ASR/TTS, VTuber interaction design, and desktop-companion style UX.
+### What This Edition Actually Adds
+
+- Stage, Messenger, Console, and Admin entrances, while preserving `/web` as a compatibility entry.
+- A Session-centered runtime connecting Character, LLM, Voice, Live2D, Channel entry, and conversation state.
+- Three-language i18n, mobile/tablet/desktop display modes, the Stage Event Broker, Telegram/Discord smoke checks, and the Open WebUI narrow bridge.
+- LLM, Voice, Live2D, Character package, Session Memory v2, Privacy Mode, Tool Policy, Durable Run, and native MCP management capabilities.
+- Deployment, architecture, API, operation, troubleshooting, public-safety, and CI documentation so current behavior and unfinished boundaries remain reviewable.
+
+### Explicitly Not Included
+
+- No second Open-LLM-VTuber or OpenHuman backend is created.
+- No OpenHuman GPL-3.0 source, tests, assets, or generated code are copied or adapted into this MIT repository.
+- Bot tokens, API keys, Cloudflare tokens, Open WebUI tokens, model weights, and local `.echobot/` data are not committed to Git.
+- Live2D assets, model weights, voice providers, messaging platforms, and external services have their own licenses or terms; this repository's MIT license does not grant rights to those third-party materials or services.
+
+### Acknowledgements
+
+Thank you to the maintainers and contributors of the following projects, which helped this EchoBot Web/Mobile edition improve on a proven foundation:
+
+- [KdaiP/EchoBot](https://github.com/KdaiP/EchoBot) for the main architecture and original MIT-licensed foundation.
+- [Open-LLM-VTuber](https://github.com/Open-LLM-VTuber/Open-LLM-VTuber) for Live2D and voice-interaction design references.
+- [OpenHuman](https://github.com/tinyhumansai/openhuman) for architectural inspiration around durable runs, MCP, memory, and privacy workflows. This is a reference-only acknowledgement and does not imply code integration or endorsement.
+- The upstream EchoBot README also acknowledges [nanobot](https://github.com/HKUDS/nanobot), [CoPaw](https://github.com/agentscope-ai/CoPaw), and [AstrBot](https://github.com/AstrBotDevs/AstrBot). This fork preserves that upstream provenance; the classifications in this README and the documentation define what this fork actually includes.
+
+When a new third-party project, model, asset, or document is referenced, record its source, license, and purpose in the README, relevant documentation, or asset directory. These acknowledgements do not imply endorsement by third parties and do not replace their individual license terms.
 
 ## Feature Details
 
