@@ -10,6 +10,7 @@ from urllib import error, parse, request
 
 from ..network.http import build_http_opener, is_private_http_target
 from .base import BaseTool, ToolOutput
+from .policy import ToolDescriptor, ToolPermission, ToolRisk
 
 
 class WebRequestTool(BaseTool):
@@ -21,6 +22,15 @@ class WebRequestTool(BaseTool):
     ) -> None:
         self.allow_private_network = allow_private_network
         self.max_redirects = max_redirects
+        permissions = {ToolPermission.NETWORK_PUBLIC}
+        if allow_private_network:
+            permissions.add(ToolPermission.NETWORK_PRIVATE)
+        self.tool_descriptor = ToolDescriptor(
+            name=self.name,
+            risk=ToolRisk.EXTERNAL,
+            permissions=frozenset(permissions),
+            source="builtin",
+        )
 
     name = "fetch_web_page"
     description = "Fetch a public web page with an HTTP GET request and return readable text content."

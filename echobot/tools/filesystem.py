@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from .base import BaseTool, ToolOutput
+from .policy import ToolDescriptor, ToolPermission, ToolRisk
 
 
 class WorkspaceTool(BaseTool):
@@ -58,6 +59,12 @@ class ListDirectoryTool(WorkspaceTool):
         },
         "additionalProperties": False,
     }
+    tool_descriptor = ToolDescriptor(
+        name=name,
+        risk=ToolRisk.READ,
+        permissions=frozenset({ToolPermission.READ_WORKSPACE}),
+        source="builtin",
+    )
 
     async def run(self, arguments: dict[str, Any]) -> ToolOutput:
         relative_path = str(arguments.get("path", ".")).strip() or "."
@@ -105,6 +112,12 @@ class ReadTextFileTool(WorkspaceTool):
         "required": ["path"],
         "additionalProperties": False,
     }
+    tool_descriptor = ToolDescriptor(
+        name=name,
+        risk=ToolRisk.READ,
+        permissions=frozenset({ToolPermission.READ_WORKSPACE}),
+        source="builtin",
+    )
 
     async def run(self, arguments: dict[str, Any]) -> ToolOutput:
         relative_path = str(arguments.get("path", "")).strip()
@@ -157,6 +170,12 @@ class WriteTextFileTool(WritableWorkspaceTool):
         "required": ["path", "content"],
         "additionalProperties": False,
     }
+    tool_descriptor = ToolDescriptor(
+        name=name,
+        risk=ToolRisk.WRITE,
+        permissions=frozenset({ToolPermission.WRITE_WORKSPACE}),
+        source="builtin",
+    )
 
     def __init__(
         self,
@@ -235,6 +254,12 @@ class SearchFilesTool(WorkspaceTool):
         },
         "additionalProperties": False,
     }
+    tool_descriptor = ToolDescriptor(
+        name=name,
+        risk=ToolRisk.READ,
+        permissions=frozenset({ToolPermission.READ_WORKSPACE}),
+        source="builtin",
+    )
 
     async def run(self, arguments: dict[str, Any]) -> ToolOutput:
         relative_path = str(arguments.get("path", ".")).strip() or "."
@@ -349,6 +374,12 @@ class SearchTextInFilesTool(WorkspaceTool):
         "required": ["query"],
         "additionalProperties": False,
     }
+    tool_descriptor = ToolDescriptor(
+        name=name,
+        risk=ToolRisk.READ,
+        permissions=frozenset({ToolPermission.READ_WORKSPACE}),
+        source="builtin",
+    )
 
     async def run(self, arguments: dict[str, Any]) -> ToolOutput:
         query = str(arguments.get("query", "")).strip()
@@ -495,6 +526,12 @@ class EditTextFileTool(WritableWorkspaceTool):
         "required": ["path"],
         "additionalProperties": False,
     }
+    tool_descriptor = ToolDescriptor(
+        name=name,
+        risk=ToolRisk.WRITE,
+        permissions=frozenset({ToolPermission.WRITE_WORKSPACE}),
+        source="builtin",
+    )
 
     def __init__(
         self,

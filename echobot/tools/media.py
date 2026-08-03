@@ -12,6 +12,7 @@ from ..models import (
 )
 from .base import ToolExecutionOutput, ToolOutput
 from .filesystem import WorkspaceTool
+from .policy import ToolDescriptor, ToolPermission, ToolRisk
 
 
 class _WorkspaceAttachmentTool(WorkspaceTool):
@@ -55,6 +56,14 @@ class ViewImageTool(_WorkspaceAttachmentTool):
         "required": ["path"],
         "additionalProperties": False,
     }
+    tool_descriptor = ToolDescriptor(
+        name=name,
+        risk=ToolRisk.READ,
+        permissions=frozenset(
+            {ToolPermission.READ_WORKSPACE, ToolPermission.READ_ATTACHMENTS}
+        ),
+        source="builtin",
+    )
 
     def __init__(
         self,
@@ -117,6 +126,14 @@ class SendImageToUserTool(_WorkspaceAttachmentTool):
         "required": ["path"],
         "additionalProperties": False,
     }
+    tool_descriptor = ToolDescriptor(
+        name=name,
+        risk=ToolRisk.EXTERNAL,
+        permissions=frozenset(
+            {ToolPermission.READ_WORKSPACE, ToolPermission.SEND_ATTACHMENTS}
+        ),
+        source="builtin",
+    )
 
     def __init__(
         self,
@@ -185,6 +202,14 @@ class SendFileToUserTool(_WorkspaceAttachmentTool):
         "required": ["path"],
         "additionalProperties": False,
     }
+    tool_descriptor = ToolDescriptor(
+        name=name,
+        risk=ToolRisk.EXTERNAL,
+        permissions=frozenset(
+            {ToolPermission.READ_WORKSPACE, ToolPermission.SEND_ATTACHMENTS}
+        ),
+        source="builtin",
+    )
 
     def __init__(
         self,

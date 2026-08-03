@@ -4,6 +4,7 @@ import asyncio
 from typing import TYPE_CHECKING, Any
 
 from ..tools.base import BaseTool, ToolOutput
+from ..tools.policy import ToolDescriptor, ToolPermission, ToolRisk
 from .models import RESOURCE_FOLDERS, Skill, SkillRuntimeState
 
 if TYPE_CHECKING:
@@ -15,6 +16,12 @@ class ActivateSkillTool(BaseTool):
     description = (
         "Load a skill's core instructions by name. This only loads the main skill text. "
         "Bundled resource files stay unloaded until you inspect or read them explicitly."
+    )
+    tool_descriptor = ToolDescriptor(
+        name=name,
+        risk=ToolRisk.READ,
+        permissions=frozenset({ToolPermission.READ_WORKSPACE}),
+        source="skill_runtime",
     )
 
     def __init__(
@@ -59,6 +66,12 @@ class ListSkillResourcesTool(BaseTool):
     description = (
         "List bundled files for an activated skill. Use this after activate_skill when you "
         "need to inspect which scripts, references, assets, or agents are available."
+    )
+    tool_descriptor = ToolDescriptor(
+        name=name,
+        risk=ToolRisk.READ,
+        permissions=frozenset({ToolPermission.READ_WORKSPACE}),
+        source="skill_runtime",
     )
 
     def __init__(
@@ -114,6 +127,12 @@ class ReadSkillResourceTool(BaseTool):
     description = (
         "Read one UTF-8 resource file from an activated skill. This is for loading a single "
         "reference or script only when the task actually needs it."
+    )
+    tool_descriptor = ToolDescriptor(
+        name=name,
+        risk=ToolRisk.READ,
+        permissions=frozenset({ToolPermission.READ_WORKSPACE}),
+        source="skill_runtime",
     )
 
     def __init__(

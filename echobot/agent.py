@@ -247,7 +247,9 @@ class AgentCore:
                     outbound_content_blocks=outbound_content_blocks,
                 )
 
-            tool_results = await tool_registry.execute_tool_calls(response.tool_calls)
+            tool_results = await tool_registry.for_step(step).execute_tool_calls(
+                response.tool_calls
+            )
             promoted_image_urls: list[dict[str, str]] = []
             promoted_tool_names: list[str] = []
             for result in tool_results:

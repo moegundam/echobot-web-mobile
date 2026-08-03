@@ -6,6 +6,7 @@ from typing import Any
 
 from .base import ToolOutput
 from .filesystem import WorkspaceTool, _read_positive_int
+from .policy import ToolDescriptor, ToolPermission, ToolRisk
 from .shell import _decode_command_output
 
 
@@ -17,6 +18,12 @@ class GitStatusTool(WorkspaceTool):
         "properties": {},
         "additionalProperties": False,
     }
+    tool_descriptor = ToolDescriptor(
+        name=name,
+        risk=ToolRisk.READ,
+        permissions=frozenset({ToolPermission.READ_WORKSPACE}),
+        source="builtin",
+    )
 
     async def run(self, arguments: dict[str, Any]) -> ToolOutput:
         del arguments
@@ -62,6 +69,12 @@ class GitDiffTool(WorkspaceTool):
         },
         "additionalProperties": False,
     }
+    tool_descriptor = ToolDescriptor(
+        name=name,
+        risk=ToolRisk.READ,
+        permissions=frozenset({ToolPermission.READ_WORKSPACE}),
+        source="builtin",
+    )
 
     async def run(self, arguments: dict[str, Any]) -> ToolOutput:
         await _ensure_git_repository(self.workspace.resolve())

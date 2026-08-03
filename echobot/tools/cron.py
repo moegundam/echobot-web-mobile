@@ -5,6 +5,7 @@ from typing import Any
 
 from ..scheduling.cron import CronPayload, CronSchedule, CronService, summarize_job
 from .base import BaseTool, ToolOutput
+from .policy import ToolDescriptor, ToolPermission, ToolRisk
 
 
 class CronTool(BaseTool):
@@ -73,6 +74,12 @@ class CronTool(BaseTool):
         "required": ["action"],
         "additionalProperties": False,
     }
+    tool_descriptor = ToolDescriptor(
+        name=name,
+        risk=ToolRisk.WRITE,
+        permissions=frozenset({ToolPermission.MANAGE_SCHEDULES}),
+        source="builtin",
+    )
 
     def __init__(
         self,

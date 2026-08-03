@@ -16,6 +16,17 @@ from ..models import (
     normalize_image_input,
     normalize_message_content,
 )
+from .approvals import (
+    ApprovalRequestStore,
+    ApprovalValidationError,
+    tool_arguments_sha256,
+)
+from .policy import (
+    ToolDescriptor,
+    ToolExecutionContext,
+    ToolPolicy,
+    ToolPolicyOutcome,
+)
 
 
 ToolPayload = str | int | float | bool | None | dict[str, Any] | list[Any]
@@ -70,6 +81,7 @@ class BaseTool(ABC):
     name: str
     description: str
     parameters: dict[str, Any]
+    tool_descriptor: ToolDescriptor | None = None
 
     def to_llm_tool(self) -> LLMTool:
         return LLMTool(
@@ -84,8 +96,18 @@ class BaseTool(ABC):
 
 
 class ToolRegistry:
-    def __init__(self, tools: Sequence[BaseTool] | None = None) -> None:
+    def __init__(
+        self,
+        tools: Sequence[BaseTool] | None = None,
+        *,
+        policy: ToolPolicy | None = None,
+        execution_context: ToolExecutionContext | None = None,
+        approval_store: ApprovalRequestStore | None = None,
+    ) -> None:
         self._tools: dict[str, BaseTool] = {}
+        self._policy = policy
+        self._execution_context = execution_context
+        self._approval_store = approval_store
 
         if tools:
             for tool in tools:
@@ -104,14 +126,58 @@ class ToolRegistry:
         return list(self._tools)
 
     def copy(self) -> "ToolRegistry":
-        return ToolRegistry(list(self._tools.values()))
+        return ToolRegistry(
+            list(self._tools.values()),
+            policy=self._policy,
+            execution_context=self._execution_context,
+            approval_store=self._approval_store,
+        )
+
+    def with_execution_context(
+        self,
+        context: ToolExecutionContext,
+    ) -> "ToolRegistry":
+        return ToolRegistry(
+            list(self._tools.values()),
+            policy=self._policy,
+            execution_context=context,
+            approval_store=self._approval_store,
+        )
+
+    def for_step(self, step: int) -> "ToolRegistry":
+        if self._execution_context is None:
+            return self.copy()
+        return self.with_execution_context(
+            self._execution_context.with_step(step)
+        )
 
     def register_many(self, tools: Sequence[BaseTool]) -> None:
         for tool in tools:
             self.register(tool)
 
     def to_llm_tools(self) -> list[LLMTool]:
-        return [tool.to_llm_tool() for tool in self._tools.values()]
+        return [
+            tool.to_llm_tool()
+            for tool in self._tools.values()
+            if self._is_visible_to_model(tool)
+        ]
+
+    def descriptors(self) -> list[ToolDescriptor]:
+        return [
+            tool.tool_descriptor or ToolDescriptor(name=tool.name)
+            for tool in self._tools.values()
+        ]
+
+    def _is_visible_to_model(self, tool: BaseTool) -> bool:
+        if self._policy is None:
+            return True
+        if self._execution_context is None:
+            return False
+        descriptor = tool.tool_descriptor or ToolDescriptor(name=tool.name)
+        if descriptor.name != tool.name:
+            return False
+        decision = self._policy.evaluate(descriptor, self._execution_context)
+        return decision.outcome is not ToolPolicyOutcome.DENY
 
     async def execute(self, tool_call: ToolCall) -> ToolResult:
         tool = self.get(tool_call.name)
@@ -122,6 +188,10 @@ class ToolRegistry:
             arguments = _parse_arguments(tool_call.arguments)
         except ValueError as exc:
             return self._error_result(tool_call, str(exc))
+
+        policy_result = await self._authorize(tool, tool_call, arguments)
+        if policy_result is not None:
+            return policy_result
 
         try:
             output = await tool.run(arguments)
@@ -137,6 +207,79 @@ class ToolRegistry:
             outbound_content_blocks=execution_output.outbound_content_blocks,
             trace_events=execution_output.trace_events,
             control=execution_output.control,
+        )
+
+    async def _authorize(
+        self,
+        tool: BaseTool,
+        tool_call: ToolCall,
+        arguments: dict[str, Any],
+    ) -> ToolResult | None:
+        if self._policy is None:
+            return None
+        if self._execution_context is None:
+            return self._error_result(
+                tool_call,
+                "Tool execution context is required by runtime policy.",
+            )
+
+        descriptor = tool.tool_descriptor or ToolDescriptor(name=tool.name)
+        if descriptor.name != tool.name:
+            return self._error_result(
+                tool_call,
+                "Tool descriptor name does not match the registered tool.",
+            )
+        decision = self._policy.evaluate(descriptor, self._execution_context)
+        if decision.outcome is ToolPolicyOutcome.DENY:
+            return self._error_result(tool_call, decision.reason)
+        if decision.outcome is ToolPolicyOutcome.ALLOW:
+            return None
+        if self._approval_store is None:
+            return self._error_result(
+                tool_call,
+                "Approval storage is unavailable; the tool is blocked.",
+            )
+
+        arguments_sha256 = tool_arguments_sha256(arguments)
+        approval_id = self._execution_context.approval_id
+        if approval_id:
+            try:
+                await self._approval_store.consume(
+                    approval_id,
+                    context=self._execution_context,
+                    tool_call_id=tool_call.id,
+                    tool_name=tool_call.name,
+                    arguments_sha256=arguments_sha256,
+                )
+            except ApprovalValidationError as exc:
+                return self._error_result(tool_call, str(exc))
+            return None
+
+        request = await self._approval_store.create(
+            context=self._execution_context,
+            tool_call_id=tool_call.id,
+            tool_name=tool_call.name,
+            arguments_sha256=arguments_sha256,
+        )
+        return ToolResult(
+            call_id=tool_call.id,
+            tool_name=tool_call.name,
+            content=_build_payload(
+                {
+                    "status": "approval_required",
+                    "approval_id": request.approval_id,
+                    "tool_name": tool_call.name,
+                }
+            ),
+            control=ToolLoopControl(
+                action="request_approval",
+                status="waiting_for_approval",
+                response_content="Tool execution is waiting for operator approval.",
+                metadata={
+                    "approval_id": request.approval_id,
+                    "tool_name": tool_call.name,
+                },
+            ),
         )
 
     async def execute_tool_calls(

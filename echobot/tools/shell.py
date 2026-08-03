@@ -11,6 +11,7 @@ from typing import Any
 
 from .base import ToolOutput
 from .filesystem import WorkspaceTool
+from .policy import ToolDescriptor, ToolPermission, ToolRisk
 
 
 SHELL_SAFETY_MODES = {
@@ -179,6 +180,17 @@ class CommandExecutionTool(WorkspaceTool):
     description = (
         "Run a shell command in the workspace and return stdout and stderr. "
         "In read-only and workspace-write modes, only simple allowlisted commands are accepted."
+    )
+    tool_descriptor = ToolDescriptor(
+        name=name,
+        risk=ToolRisk.SYSTEM,
+        permissions=frozenset(
+            {
+                ToolPermission.EXECUTE_COMMAND,
+                ToolPermission.WRITE_WORKSPACE,
+            }
+        ),
+        source="builtin",
     )
     parameters = {
         "type": "object",

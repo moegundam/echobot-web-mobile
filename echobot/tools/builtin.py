@@ -20,6 +20,7 @@ from .git import GitDiffTool, GitStatusTool
 from .memory import MemorySearchTool
 from .media import SendFileToUserTool, SendImageToUserTool, ViewImageTool
 from .planning import RequestUserInputTool, UpdatePlanTool
+from .policy import ToolDescriptor, ToolRisk
 from .shell import CommandExecutionTool, _decode_command_output, locale
 from .web import WebRequestTool
 
@@ -32,6 +33,11 @@ class CurrentTimeTool(BaseTool):
         "properties": {},
         "additionalProperties": False,
     }
+    tool_descriptor = ToolDescriptor(
+        name=name,
+        risk=ToolRisk.READ,
+        source="builtin",
+    )
 
     async def run(self, arguments: dict[str, Any]) -> ToolOutput:
         del arguments
