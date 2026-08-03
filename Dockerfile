@@ -9,11 +9,8 @@ ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
 
 USER root
 
-RUN apk add --no-cache ca-certificates libgomp py3.12-pip python-3.12 \
-    && python3.12 -m venv /opt/venv \
-    && find /usr/lib/python3.12/site-packages -maxdepth 1 -mindepth 1 \
-      \( -name 'msgpack*' -o -name 'setuptools*' \) \
-      -exec rm -rf {} +
+RUN apk add --no-cache ca-certificates libgomp python-3.12 \
+    && python3.12 -m venv /opt/venv
 ENV PATH="/opt/venv/bin:${PATH}"
 
 FROM python-base AS builder
