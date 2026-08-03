@@ -45,6 +45,15 @@ RUN mkdir -p /app/.echobot \
 WORKDIR /app
 
 COPY --from=builder /opt/venv /opt/venv
+
+# pip is build-only; remove its vendored packages from the production image.
+RUN rm -rf \
+    /opt/venv/bin/pip \
+    /opt/venv/bin/pip3 \
+    /opt/venv/bin/pip3.12 \
+    /opt/venv/lib/python3.12/site-packages/pip \
+    /opt/venv/lib/python3.12/site-packages/pip-*.dist-info
+
 COPY --chown=65532:65532 echobot ./echobot
 COPY --chown=65532:65532 assets ./assets
 COPY --chown=65532:65532 skills ./skills
