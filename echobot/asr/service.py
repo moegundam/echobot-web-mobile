@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 
+from ..session_policy import SessionExecutionPolicy
+from ..speech_policy import bind_speech_execution_policy, speech_provider_for_policy
 from .audio import read_wav_bytes
 from .models import ASRStatusSnapshot, ProviderStatusSnapshot, TranscriptionResult
 from .providers import ASRProvider
@@ -136,46 +138,73 @@ class ASRService:
             vad_providers=vad_statuses,
         )
 
-    async def transcribe_wav_bytes(self, audio_bytes: bytes) -> TranscriptionResult:
-        asr_provider = self._active_asr_provider()
-        asr_status = await self._selected_provider_status(
-            asr_provider,
-            kind="asr",
-            selected=True,
+    async def transcribe_wav_bytes(
+        self,
+        audio_bytes: bytes,
+        *,
+        policy: SessionExecutionPolicy | None = None,
+    ) -> TranscriptionResult:
+        asr_provider = speech_provider_for_policy(
+            self._active_asr_provider(),
+            policy,
+            kind="ASR",
         )
-        if not asr_status.available:
-            raise RuntimeError(asr_status.detail)
+        with bind_speech_execution_policy(policy):
+            asr_status = await self._selected_provider_status(
+                asr_provider,
+                kind="asr",
+                selected=True,
+            )
+            if not asr_status.available:
+                raise RuntimeError(asr_status.detail)
 
-        samples = await asyncio.to_thread(read_wav_bytes, audio_bytes, self._sample_rate)
-        return await asr_provider.transcribe_samples(samples)
+            samples = await asyncio.to_thread(
+                read_wav_bytes,
+                audio_bytes,
+                self._sample_rate,
+            )
+            return await asr_provider.transcribe_samples(samples)
 
-    async def create_realtime_session(self) -> RealtimeASRSession:
-        asr_provider = self._active_asr_provider()
-        asr_status = await self._selected_provider_status(
-            asr_provider,
-            kind="asr",
-            selected=True,
+    async def create_realtime_session(
+        self,
+        *,
+        policy: SessionExecutionPolicy | None = None,
+    ) -> RealtimeASRSession:
+        asr_provider = speech_provider_for_policy(
+            self._active_asr_provider(),
+            policy,
+            kind="ASR",
         )
-        if not asr_status.available:
-            raise RuntimeError(asr_status.detail)
+        with bind_speech_execution_policy(policy):
+            asr_status = await self._selected_provider_status(
+                asr_provider,
+                kind="asr",
+                selected=True,
+            )
+            if not asr_status.available:
+                raise RuntimeError(asr_status.detail)
 
-        active_vad_provider = self._active_vad_provider()
-        if active_vad_provider is None:
-            raise RuntimeError("当前未配置 VAD provider，无法启用常开麦。")
+            active_vad_provider = self._active_vad_provider()
+            if active_vad_provider is None:
+                raise RuntimeError("当前未配置 VAD provider，无法启用常开麦。")
+            vad_provider = speech_provider_for_policy(
+                active_vad_provider,
+                policy,
+                kind="VAD",
+            )
+            vad_status = await self._selected_provider_status(
+                vad_provider,
+                kind="vad",
+                selected=True,
+            )
+            if not vad_status.available:
+                raise RuntimeError(vad_status.detail)
 
-        vad_status = await self._selected_provider_status(
-            active_vad_provider,
-            kind="vad",
-            selected=True,
-        )
-        if not vad_status.available:
-            raise RuntimeError(vad_status.detail)
-
-        vad_session = await active_vad_provider.create_session()
-        return RealtimeASRSession(
-            asr_provider,
-            vad_session,
-        )
+            vad_session = await vad_provider.create_session()
+            return RealtimeASRSession(
+                asr_provider,
+                vad_session,
+            )
 
     async def _active_provider_status(self) -> ProviderStatusSnapshot:
         return await self._selected_provider_status(

@@ -4,7 +4,9 @@ import {
     appState,
     audioState,
     live2dState,
+    sessionState,
 } from "../../core/store.js";
+import { withSessionQuery } from "../../modules/api.js";
 import { drainSpeechSessionSegments, prepareTextForTts } from "./text.js";
 
 export function createTtsPlaybackController(deps) {
@@ -306,7 +308,10 @@ export function createTtsPlaybackController(deps) {
         const abortController = new AbortController();
         registerSpeechAbortController(speechSession, abortController);
         try {
-            const response = await fetch("/api/web/tts", {
+            const response = await fetch(withSessionQuery(
+                "/api/web/tts",
+                sessionState.currentSessionName,
+            ), {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",

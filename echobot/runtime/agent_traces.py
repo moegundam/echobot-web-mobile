@@ -6,6 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from ..security import sanitize_for_persistence
 from .sessions import normalize_session_name
 
 
@@ -46,9 +47,18 @@ class AgentTraceStore:
         }
         if data:
             record.update(data)
+        sanitized_record = sanitize_for_persistence(
+            record,
+            max_depth=10,
+            max_items=256,
+            max_string_bytes=16 * 1024,
+            preserve_secret_references=False,
+        )
+        if not isinstance(sanitized_record, dict):
+            raise ValueError("Trace event must be an object")
 
         with path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+            handle.write(json.dumps(sanitized_record, ensure_ascii=False) + "\n")
         return path
 
     def read_events(
@@ -71,7 +81,15 @@ class AgentTraceStore:
                 except json.JSONDecodeError:
                     continue
                 if isinstance(payload, dict):
-                    events.append(payload)
+                    sanitized_payload = sanitize_for_persistence(
+                        payload,
+                        max_depth=10,
+                        max_items=256,
+                        max_string_bytes=16 * 1024,
+                        preserve_secret_references=False,
+                    )
+                    if isinstance(sanitized_payload, dict):
+                        events.append(sanitized_payload)
         return events
 
 

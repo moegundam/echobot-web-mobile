@@ -101,7 +101,7 @@ class BaseChannel(ABC):
             channel=self.name,
             chat_id=str(chat_id),
             thread_id=thread_id,
-            user_id=user_id,
+            user_id=_platform_user_id(self.name, user_id),
         )
         await self.bus.publish_inbound(
             InboundMessage(
@@ -132,3 +132,16 @@ class BaseChannel(ABC):
             user_id=user_id,
             metadata=metadata,
         )
+
+
+def _platform_user_id(channel_name: str, user_id: str | None) -> str | None:
+    cleaned_user_id = str(user_id or "").strip()
+    if not cleaned_user_id:
+        return None
+    cleaned_channel = str(channel_name or "").strip().lower()
+    if not cleaned_channel:
+        raise ValueError("Channel name is required for a user-scoped message")
+    prefix = f"{cleaned_channel}:"
+    if cleaned_user_id.startswith(prefix):
+        return cleaned_user_id
+    return f"{prefix}{cleaned_user_id}"

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 
+from ..session_policy import SessionExecutionPolicy
+from ..speech_policy import bind_speech_execution_policy, speech_provider_for_policy
 from .base import (
     SynthesizedSpeech,
     TTSProvider,
@@ -77,9 +79,16 @@ class TTSService:
     async def list_voices(
         self,
         provider_name: str | None = None,
+        *,
+        policy: SessionExecutionPolicy | None = None,
     ) -> list[VoiceOption]:
-        provider = self._provider_for(provider_name)
-        return await provider.list_voices()
+        provider = speech_provider_for_policy(
+            self._provider_for(provider_name),
+            policy,
+            kind="TTS",
+        )
+        with bind_speech_execution_policy(policy):
+            return await provider.list_voices()
 
     async def synthesize(
         self,
@@ -90,21 +99,27 @@ class TTSService:
         rate: str | None = None,
         volume: str | None = None,
         pitch: str | None = None,
+        policy: SessionExecutionPolicy | None = None,
     ) -> SynthesizedSpeech:
-        provider = self._provider_for(provider_name)
-        normalized_text = normalize_text_for_tts(text)
-        if not normalized_text:
-            raise ValueError("TTS text must not be empty")
-        options = build_tts_synthesis_options(
-            voice=voice,
-            rate=rate,
-            volume=volume,
-            pitch=pitch,
+        provider = speech_provider_for_policy(
+            self._provider_for(provider_name),
+            policy,
+            kind="TTS",
         )
-        return await provider.synthesize(
-            text=normalized_text,
-            options=options,
-        )
+        with bind_speech_execution_policy(policy):
+            normalized_text = normalize_text_for_tts(text)
+            if not normalized_text:
+                raise ValueError("TTS text must not be empty")
+            options = build_tts_synthesis_options(
+                voice=voice,
+                rate=rate,
+                volume=volume,
+                pitch=pitch,
+            )
+            return await provider.synthesize(
+                text=normalized_text,
+                options=options,
+            )
 
     async def close(self) -> None:
         await asyncio.gather(

@@ -5,6 +5,7 @@ import json
 import os
 import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -23,7 +24,7 @@ from echobot import (
 )
 from echobot.models import LLMResponse, ToolCall
 from echobot.providers.base import LLMProvider
-from echobot.tools import BaseTool, ToolRegistry
+from echobot.tools import BaseTool, ToolRegistry, ViewImageTool
 from echobot.tools.builtin import _decode_command_output
 
 
@@ -188,6 +189,33 @@ class AgentToolLoopTests(unittest.IsolatedAsyncioTestCase):
 
 
 class BasicToolRegistryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_view_image_rejects_absolute_path_outside_workspace(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            workspace = root / "workspace"
+            workspace.mkdir()
+            outside = root / "outside.png"
+            outside.write_bytes(
+                base64.b64decode(
+                    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8u8AAAAASUVORK5CYII="
+                )
+            )
+            attachment_store = AttachmentStore(root / "attachments")
+            registry = ToolRegistry(
+                [ViewImageTool(workspace, attachment_store=attachment_store)]
+            )
+
+            result = await registry.execute(
+                ToolCall(
+                    id="call-outside",
+                    name="view_image",
+                    arguments=json.dumps({"path": str(outside)}),
+                )
+            )
+
+            self.assertTrue(result.is_error)
+            self.assertIn("outside the workspace", result.content)
+
     async def test_view_image_tool_promotes_image_into_model_context(self) -> None:
         tiny_png = base64.b64decode(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8u8AAAAASUVORK5CYII="
@@ -387,6 +415,34 @@ class BasicToolRegistryTests(unittest.IsolatedAsyncioTestCase):
         payload = json.loads(result.content)
         self.assertFalse(payload["ok"])
         self.assertIn("Private network addresses are not allowed", payload["error"])
+
+    async def test_web_request_tool_blocks_dns_rebinding_before_connect(self) -> None:
+        public_result = [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 80))
+        ]
+        private_result = [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 80))
+        ]
+        registry = create_basic_tool_registry()
+
+        with patch(
+            "echobot.network.http.socket.getaddrinfo",
+            side_effect=[public_result, private_result],
+        ) as resolver:
+            with patch("echobot.network.http.socket.socket") as socket_factory:
+                result = await registry.execute(
+                    ToolCall(
+                        id="call_web_rebind",
+                        name="fetch_web_page",
+                        arguments='{"url": "http://rebind.example/private"}',
+                    )
+                )
+
+        payload = json.loads(result.content)
+        self.assertFalse(payload["ok"])
+        self.assertIn("private network host", payload["error"])
+        self.assertEqual(2, resolver.call_count)
+        socket_factory.assert_not_called()
 
     async def test_web_request_tool_extracts_html_text(self) -> None:
         registry = ToolRegistry([WebRequestTool(allow_private_network=True)])

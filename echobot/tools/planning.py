@@ -9,6 +9,7 @@ from .base import (
     ToolOutput,
     ToolTraceEvent,
 )
+from .policy import ToolDescriptor, ToolPermission, ToolRisk
 
 
 _PLAN_STATUSES = {"pending", "in_progress", "completed"}
@@ -52,6 +53,11 @@ class UpdatePlanTool(BaseTool):
         "required": ["plan"],
         "additionalProperties": False,
     }
+    tool_descriptor = ToolDescriptor(
+        name=name,
+        risk=ToolRisk.READ,
+        source="builtin",
+    )
 
     def __init__(self) -> None:
         self._latest_plan: list[dict[str, str]] = []
@@ -122,6 +128,12 @@ class RequestUserInputTool(BaseTool):
         "required": ["prompt"],
         "additionalProperties": False,
     }
+    tool_descriptor = ToolDescriptor(
+        name=name,
+        risk=ToolRisk.READ,
+        permissions=frozenset({ToolPermission.REQUEST_USER_INPUT}),
+        source="builtin",
+    )
 
     async def run(self, arguments: dict[str, Any]) -> ToolOutput:
         prompt = str(arguments.get("prompt", "")).strip()

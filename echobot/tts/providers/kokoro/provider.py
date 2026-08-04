@@ -12,8 +12,10 @@ from ...base import (
     TTSSynthesisOptions,
     VoiceOption,
 )
+from ....speech_policy import LocalSpeechProvider, speech_model_download_allowed
 from .model_manager import (
     DEFAULT_KOKORO_URL,
+    DEFAULT_KOKORO_SHA256,
     KokoroModelManager,
     KokoroPreparationCancelled,
 )
@@ -32,9 +34,10 @@ class _StatusState:
     detail: str
 
 
-class KokoroTTSProvider(TTSProvider):
+class KokoroTTSProvider(TTSProvider, LocalSpeechProvider):
     name = "kokoro"
     label = "Sherpa Kokoro"
+    local_execution = True
 
     def __init__(
         self,
@@ -46,6 +49,7 @@ class KokoroTTSProvider(TTSProvider):
         num_threads: int = 2,
         default_voice: str = "zf_001",
         model_url: str = DEFAULT_KOKORO_URL,
+        model_sha256: str = DEFAULT_KOKORO_SHA256,
         download_timeout_seconds: float = 600.0,
         allow_private_download: bool = False,
         length_scale: float = 1.0,
@@ -58,6 +62,7 @@ class KokoroTTSProvider(TTSProvider):
             workspace,
             model_root_dir=model_root_dir,
             model_url=model_url,
+            model_sha256=model_sha256,
             timeout_seconds=download_timeout_seconds,
             allow_private_download=allow_private_download,
         )
@@ -134,6 +139,10 @@ class KokoroTTSProvider(TTSProvider):
             return
         if state.state == "unavailable":
             raise RuntimeError(state.detail)
+        if not speech_model_download_allowed():
+            raise RuntimeError(
+                "Privacy Mode requires Kokoro model assets to be preloaded",
+            )
         if not self._auto_download:
             raise RuntimeError(state.detail)
 
@@ -149,6 +158,10 @@ class KokoroTTSProvider(TTSProvider):
                 return
             if state.state == "unavailable":
                 raise RuntimeError(state.detail)
+            if not speech_model_download_allowed():
+                raise RuntimeError(
+                    "Privacy Mode forbids automatic Kokoro model downloads",
+                )
             if not self._auto_download:
                 raise RuntimeError(state.detail)
 

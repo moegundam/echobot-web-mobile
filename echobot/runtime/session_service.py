@@ -1,11 +1,19 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from copy import deepcopy
+from dataclasses import dataclass
 from typing import Any
 
 from ..orchestration import ConversationCoordinator
 from .sessions import ChatSession, SessionInfo, SessionStore, normalize_session_name
+
+
+@dataclass(slots=True)
+class _StoreRenameSnapshot:
+    old_session: ChatSession | None
+    current_session_name: str | None
 
 
 class SessionLifecycleService:
@@ -207,40 +215,153 @@ class SessionLifecycleService:
         old_name: str,
         new_name: str,
     ) -> ChatSession:
-        session = await asyncio.to_thread(self._session_store.load_session, old_name)
-        if old_name == new_name:
-            return session
-        session = await asyncio.to_thread(
-            self._session_store.rename_session,
+        return await asyncio.to_thread(
+            self._rename_session_records_sync,
             old_name,
             new_name,
         )
+
+    def _rename_session_records_sync(
+        self,
+        old_name: str,
+        new_name: str,
+    ) -> ChatSession:
+        primary_snapshot = self._capture_store_rename_snapshot(
+            self._session_store,
+            old_name,
+            new_name,
+            source_required=True,
+        )
+        if old_name == new_name:
+            if primary_snapshot.old_session is None:
+                raise ValueError(f"Session not found: {old_name}")
+            return primary_snapshot.old_session
+
+        agent_snapshot = None
         if self._agent_session_store is not None:
-            try:
-                await asyncio.to_thread(
-                    self._agent_session_store.rename_session,
+            agent_snapshot = self._capture_store_rename_snapshot(
+                self._agent_session_store,
+                old_name,
+                new_name,
+                source_required=False,
+            )
+
+        try:
+            session = self._session_store.rename_session(old_name, new_name)
+            if (
+                self._agent_session_store is not None
+                and agent_snapshot is not None
+                and agent_snapshot.old_session is not None
+            ):
+                self._agent_session_store.rename_session(old_name, new_name)
+            return session
+        except BaseException as original_error:
+            rollback_errors: list[BaseException] = []
+            if self._agent_session_store is not None and agent_snapshot is not None:
+                self._restore_store_rename_snapshot(
+                    self._agent_session_store,
                     old_name,
                     new_name,
+                    agent_snapshot,
+                    rollback_errors=rollback_errors,
                 )
-            except ValueError:
-                pass
-        return session
+            self._restore_store_rename_snapshot(
+                self._session_store,
+                old_name,
+                new_name,
+                primary_snapshot,
+                rollback_errors=rollback_errors,
+            )
+            if rollback_errors:
+                raise RuntimeError(
+                    "Session rename failed and rollback was incomplete",
+                ) from original_error
+            raise
 
-    async def delete_session(self, name: str) -> bool:
+    @staticmethod
+    def _capture_store_rename_snapshot(
+        store: SessionStore,
+        old_name: str,
+        new_name: str,
+        *,
+        source_required: bool,
+    ) -> _StoreRenameSnapshot:
+        try:
+            old_session = deepcopy(store.load_session(old_name))
+        except ValueError:
+            old_session = None
+        if source_required and old_session is None:
+            raise ValueError(f"Session not found: {old_name}")
+        if store.has_session(new_name):
+            raise ValueError(f"Session already exists: {new_name}")
+        return _StoreRenameSnapshot(
+            old_session=old_session,
+            current_session_name=store.get_current_session_name(),
+        )
+
+    @staticmethod
+    def _restore_store_rename_snapshot(
+        store: SessionStore,
+        old_name: str,
+        new_name: str,
+        snapshot: _StoreRenameSnapshot,
+        *,
+        rollback_errors: list[BaseException],
+    ) -> None:
+        try:
+            if store.has_session(new_name):
+                store.delete_session(new_name)
+            if snapshot.old_session is not None:
+                restored = deepcopy(snapshot.old_session)
+                restored.name = old_name
+                store.save_session(restored)
+            current_name = snapshot.current_session_name
+            if current_name is not None and store.has_session(current_name):
+                store.set_current_session(current_name)
+        except BaseException as rollback_error:
+            rollback_errors.append(rollback_error)
+
+    async def delete_session(
+        self,
+        name: str,
+        *,
+        before_delete: Callable[[str], Awaitable[None]] | None = None,
+        after_delete: Callable[[str], Awaitable[None]] | None = None,
+    ) -> bool:
         normalized_name = normalize_session_name(name)
         try:
             await self.load_session(normalized_name)
         except ValueError:
             return False
 
-        await self.purge_session(normalized_name)
+        await self.purge_session(
+            normalized_name,
+            before_delete=before_delete,
+            after_delete=after_delete,
+        )
         return True
 
-    async def purge_session(self, name: str) -> None:
+    async def purge_session(
+        self,
+        name: str,
+        *,
+        before_delete: Callable[[str], Awaitable[None]] | None = None,
+        after_delete: Callable[[str], Awaitable[None]] | None = None,
+    ) -> None:
         normalized_name = normalize_session_name(name)
-        await self._delete_session_records(normalized_name)
+        await self._delete_session_records(
+            normalized_name,
+            before_delete=before_delete,
+            after_delete=after_delete,
+        )
 
-    async def _delete_session_records(self, session_name: str) -> None:
+    async def _delete_session_records(
+        self,
+        session_name: str,
+        *,
+        before_delete: Callable[[str], Awaitable[None]] | None,
+        after_delete: Callable[[str], Awaitable[None]] | None,
+    ) -> None:
         deletion_generation = await self._mark_session_deleted(session_name)
         try:
             await self._cancel_session_jobs(session_name)
@@ -253,6 +374,8 @@ class SessionLifecycleService:
         lock = await self._session_mutation_lock(session_name)
         if lock is None:
             try:
+                if before_delete is not None:
+                    await before_delete(session_name)
                 current_name = await self._delete_session_records_unlocked(session_name)
             except BaseException:
                 await self._restore_session_state(
@@ -260,9 +383,17 @@ class SessionLifecycleService:
                     expected_deletion_generation=deletion_generation,
                 )
                 raise
+            await self._finalize_deleted_session_records(
+                session_name,
+                current_name=current_name,
+                after_delete=after_delete,
+                lock_held=False,
+            )
         else:
             async with lock:
                 try:
+                    if before_delete is not None:
+                        await before_delete(session_name)
                     current_name = await self._delete_session_records_unlocked(
                         session_name,
                     )
@@ -272,16 +403,34 @@ class SessionLifecycleService:
                         expected_deletion_generation=deletion_generation,
                     )
                     raise
+                await self._finalize_deleted_session_records(
+                    session_name,
+                    current_name=current_name,
+                    after_delete=after_delete,
+                    lock_held=True,
+                )
 
-        if current_name != session_name:
-            return
+    async def _finalize_deleted_session_records(
+        self,
+        session_name: str,
+        *,
+        current_name: str | None,
+        after_delete: Callable[[str], Awaitable[None]] | None,
+        lock_held: bool,
+    ) -> None:
+        if current_name == session_name:
+            replacement = await asyncio.to_thread(
+                self._session_store.repair_current_session_after_deletion,
+                session_name,
+            )
+            if replacement is not None:
+                if lock_held:
+                    await self._restore_session_state(replacement.name)
+                else:
+                    await self._restore_existing_session_state(replacement.name)
 
-        replacement = await asyncio.to_thread(
-            self._session_store.repair_current_session_after_deletion,
-            session_name,
-        )
-        if replacement is not None:
-            await self._restore_existing_session_state(replacement.name)
+        if after_delete is not None:
+            await after_delete(session_name)
 
     async def _mark_session_deleted(self, session_name: str) -> int | None:
         if self._coordinator is None:

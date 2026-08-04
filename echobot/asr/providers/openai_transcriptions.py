@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
+import uuid
 from typing import Any
+from urllib import error, request
 from urllib.parse import urlparse
 
 try:
@@ -14,10 +17,18 @@ except ImportError:  # pragma: no cover - dependency is installed in normal runt
 
 from ..audio import write_wav_bytes
 from ..models import ProviderStatusSnapshot, TranscriptionResult
+from ...network.http import open_http_url
+from ...speech_policy import PrivateNetworkEnforceableSpeechProvider
 from .base import ASRProvider
 
 
-class OpenAITranscriptionsASRProvider(ASRProvider):
+_MAX_TRANSCRIPTION_RESPONSE_BYTES = 4 * 1024 * 1024
+
+
+class OpenAITranscriptionsASRProvider(
+    ASRProvider,
+    PrivateNetworkEnforceableSpeechProvider,
+):
     name = "openai-transcriptions"
     label = "OpenAI Transcriptions"
 
@@ -32,6 +43,7 @@ class OpenAITranscriptionsASRProvider(ASRProvider):
         language: str = "",
         prompt: str = "",
         temperature: float | None = None,
+        require_private_network: bool = False,
     ) -> None:
         if sample_rate <= 0:
             raise ValueError("ASR sample_rate must be positive")
@@ -44,7 +56,25 @@ class OpenAITranscriptionsASRProvider(ASRProvider):
         self._language = language.strip()
         self._prompt = prompt.strip()
         self._temperature = temperature
+        self._require_private_network = bool(require_private_network)
         self._client = self._build_client()
+
+    def for_private_network_only(self) -> "OpenAITranscriptionsASRProvider":
+        return OpenAITranscriptionsASRProvider(
+            sample_rate=self._sample_rate,
+            api_key=self._api_key,
+            model=self._model,
+            base_url=self._base_url,
+            timeout=self._timeout,
+            language=self._language,
+            prompt=self._prompt,
+            temperature=self._temperature,
+            require_private_network=True,
+        )
+
+    @property
+    def private_network_enforced(self) -> bool:
+        return self._require_private_network
 
     async def close(self) -> None:
         if self._client is None:
@@ -72,10 +102,15 @@ class OpenAITranscriptionsASRProvider(ASRProvider):
         if state != "ready":
             raise RuntimeError(detail)
 
+        if self._require_private_network:
+            return await asyncio.to_thread(
+                self._transcribe_samples_private_sync,
+                list(samples),
+            )
         return await asyncio.to_thread(self._transcribe_samples_sync, list(samples))
 
     def _build_client(self):
-        if OpenAI is None:
+        if OpenAI is None or self._require_private_network:
             return None
         return OpenAI(
             api_key=self._api_key or "EMPTY",
@@ -108,6 +143,62 @@ class OpenAITranscriptionsASRProvider(ASRProvider):
 
         return self._parse_transcription_response(response)
 
+    def _transcribe_samples_private_sync(
+        self,
+        samples: list[float],
+    ) -> TranscriptionResult:
+        boundary = f"echobot-{uuid.uuid4().hex}"
+        wav_bytes = write_wav_bytes(samples, self._sample_rate)
+        fields: list[tuple[str, str]] = [("model", self._model)]
+        if self._language:
+            fields.append(("language", self._language))
+        if self._prompt:
+            fields.append(("prompt", self._prompt))
+        if self._temperature is not None:
+            fields.append(("temperature", str(self._temperature)))
+        body = _multipart_form_body(
+            boundary,
+            fields=fields,
+            file_name="audio.wav",
+            file_bytes=wav_bytes,
+        )
+        http_request = request.Request(
+            url=f"{self._base_url.rstrip('/')}/audio/transcriptions",
+            data=body,
+            headers={
+                "Authorization": f"Bearer {self._api_key or 'EMPTY'}",
+                "Accept": "application/json, text/plain",
+                "Content-Type": f"multipart/form-data; boundary={boundary}",
+            },
+            method="POST",
+        )
+
+        try:
+            with open_http_url(
+                http_request,
+                timeout_seconds=self._timeout,
+                allow_private=True,
+                require_private=True,
+            ) as response:
+                payload_bytes = response.read(_MAX_TRANSCRIPTION_RESPONSE_BYTES + 1)
+        except error.HTTPError as exc:
+            raise RuntimeError(
+                f"ASR provider request failed: status={exc.code}",
+            ) from exc
+        except error.URLError as exc:
+            raise RuntimeError("ASR provider network error") from exc
+        except ValueError as exc:
+            raise RuntimeError(f"ASR provider privacy policy rejected endpoint: {exc}") from exc
+
+        if len(payload_bytes) > _MAX_TRANSCRIPTION_RESPONSE_BYTES:
+            raise RuntimeError("ASR provider response is too large")
+        response_text = payload_bytes.decode("utf-8", errors="replace").strip()
+        try:
+            payload = json.loads(response_text)
+        except json.JSONDecodeError:
+            payload = response_text
+        return self._parse_transcription_response(payload)
+
     def _require_client(self):
         if self._client is None:
             raise RuntimeError(
@@ -116,7 +207,7 @@ class OpenAITranscriptionsASRProvider(ASRProvider):
         return self._client
 
     def _status_state(self) -> tuple[str, str]:
-        if OpenAI is None:
+        if OpenAI is None and not self._require_private_network:
             return (
                 "unavailable",
                 "OpenAI Python SDK is unavailable. Install it with: pip install openai",
@@ -193,3 +284,31 @@ def _segments_to_text(segments: Any) -> str:
         if segment_text:
             parts.append(segment_text)
     return "".join(parts).strip()
+
+
+def _multipart_form_body(
+    boundary: str,
+    *,
+    fields: list[tuple[str, str]],
+    file_name: str,
+    file_bytes: bytes,
+) -> bytes:
+    delimiter = f"--{boundary}\r\n".encode("ascii")
+    body = bytearray()
+    for name, value in fields:
+        body.extend(delimiter)
+        body.extend(
+            f'Content-Disposition: form-data; name="{name}"\r\n\r\n'.encode("ascii"),
+        )
+        body.extend(value.encode("utf-8"))
+        body.extend(b"\r\n")
+    body.extend(delimiter)
+    body.extend(
+        (
+            f'Content-Disposition: form-data; name="file"; filename="{file_name}"\r\n'
+            "Content-Type: audio/wav\r\n\r\n"
+        ).encode("ascii"),
+    )
+    body.extend(file_bytes)
+    body.extend(f"\r\n--{boundary}--\r\n".encode("ascii"))
+    return bytes(body)

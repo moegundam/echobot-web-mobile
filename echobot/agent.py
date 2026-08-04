@@ -15,7 +15,7 @@ from .models import (
 )
 from .providers.base import LLMProvider
 from .skill_support import SkillRegistry
-from .tools.base import ToolRegistry
+from .tools.base import ToolRegistry, ToolResult
 
 
 @dataclass(slots=True)
@@ -208,10 +208,80 @@ class AgentCore:
                 ),
             )
         ]
-        llm_tools = tool_registry.to_llm_tools()
-        outbound_content_blocks: list[dict[str, Any]] = []
+        return await self._run_tool_loop(
+            persistent_messages=persistent_messages,
+            new_messages=new_messages,
+            tool_registry=tool_registry,
+            tool_choice=tool_choice,
+            extra_system_messages=extra_system_messages,
+            transient_system_messages=transient_system_messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            start_step=1,
+            max_steps=max_steps,
+            compressed_summary=compressed_summary,
+            trace_callback=trace_callback,
+        )
 
-        for step in range(1, max_steps + 1):
+    async def continue_with_tools(
+        self,
+        *,
+        history: Sequence[LLMMessage],
+        tool_registry: ToolRegistry,
+        continued_messages: Sequence[LLMMessage] | None = None,
+        outbound_content_blocks: Sequence[dict[str, Any]] | None = None,
+        compressed_summary: str = "",
+        start_step: int = 1,
+        tool_choice: str | dict[str, Any] | None = None,
+        extra_system_messages: Sequence[str] | None = None,
+        transient_system_messages: Sequence[str] | None = None,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+        max_steps: int = 50,
+        trace_callback: TraceCallback | None = None,
+    ) -> AgentRunResult:
+        """Continue a paused tool loop without creating a new user turn."""
+
+        normalized_start_step = max(int(start_step), 1)
+        if normalized_start_step > max(int(max_steps), 1):
+            raise ValueError("start_step cannot exceed max_steps")
+        return await self._run_tool_loop(
+            persistent_messages=list(history),
+            new_messages=list(continued_messages or []),
+            outbound_content_blocks=list(outbound_content_blocks or []),
+            tool_registry=tool_registry,
+            tool_choice=tool_choice,
+            extra_system_messages=extra_system_messages,
+            transient_system_messages=transient_system_messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            start_step=normalized_start_step,
+            max_steps=max(int(max_steps), 1),
+            compressed_summary=compressed_summary,
+            trace_callback=trace_callback,
+        )
+
+    async def _run_tool_loop(
+        self,
+        *,
+        persistent_messages: list[LLMMessage],
+        new_messages: list[LLMMessage],
+        outbound_content_blocks: list[dict[str, Any]] | None = None,
+        tool_registry: ToolRegistry,
+        compressed_summary: str,
+        start_step: int,
+        max_steps: int,
+        tool_choice: str | dict[str, Any] | None,
+        extra_system_messages: Sequence[str] | None,
+        transient_system_messages: Sequence[str] | None,
+        temperature: float | None,
+        max_tokens: int | None,
+        trace_callback: TraceCallback | None,
+    ) -> AgentRunResult:
+        llm_tools = tool_registry.to_llm_tools()
+        outbound_content_blocks = list(outbound_content_blocks or [])
+
+        for step in range(start_step, max_steps + 1):
             request_messages, persistent_messages, compressed_summary = (
                 await self._prepare_request_messages(
                     persistent_messages,
@@ -247,7 +317,9 @@ class AgentCore:
                     outbound_content_blocks=outbound_content_blocks,
                 )
 
-            tool_results = await tool_registry.execute_tool_calls(response.tool_calls)
+            tool_results = await tool_registry.for_step(step).execute_tool_calls(
+                response.tool_calls
+            )
             promoted_image_urls: list[dict[str, str]] = []
             promoted_tool_names: list[str] = []
             for result in tool_results:
@@ -328,6 +400,19 @@ class AgentCore:
                 )
 
         raise RuntimeError(f"Tool loop exceeded max_steps={max_steps}")
+
+    @staticmethod
+    def continuation_messages_for_tool_result(
+        result: ToolResult,
+    ) -> list[LLMMessage]:
+        messages = [result.to_message()]
+        promoted_message = _build_promoted_tool_image_message(
+            result.promoted_image_urls,
+            tool_names=[result.tool_name],
+        )
+        if promoted_message is not None:
+            messages.append(promoted_message)
+        return messages
 
     async def ask_with_skills(
         self,
@@ -462,7 +547,7 @@ class AgentCore:
                 compressed_summary,
             )
             if summary_message:
-                messages.append(LLMMessage(role="system", content=summary_message))
+                messages.append(LLMMessage(role="user", content=summary_message))
 
         for content in transient_system_messages or []:
             if content.strip():

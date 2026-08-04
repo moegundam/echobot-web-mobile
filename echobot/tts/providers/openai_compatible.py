@@ -7,7 +7,8 @@ from typing import Any
 from urllib import error, request
 from urllib.parse import urlparse
 
-from ...speech_assets import validate_http_url
+from ...network.http import open_http_url, validate_http_url
+from ...speech_policy import PrivateNetworkEnforceableSpeechProvider
 
 try:
     import openai
@@ -63,9 +64,15 @@ _FORMAT_BY_CONTENT_TYPE = {
     "audio/pcm": "pcm",
     "application/octet-stream": "",
 }
+_MAX_TTS_RESPONSE_BYTES = 64 * 1024 * 1024
+_MAX_TTS_VOICE_RESPONSE_BYTES = 1024 * 1024
+_MAX_TTS_VOICE_COUNT = 1000
 
 
-class OpenAICompatibleTTSProvider(TTSProvider):
+class OpenAICompatibleTTSProvider(
+    TTSProvider,
+    PrivateNetworkEnforceableSpeechProvider,
+):
     name = "openai-compatible"
     label = "OpenAI-Compatible TTS"
 
@@ -81,6 +88,7 @@ class OpenAICompatibleTTSProvider(TTSProvider):
         voices: Iterable[str] | None = None,
         instructions: str = "",
         extra_body: dict[str, Any] | None = None,
+        require_private_network: bool = False,
     ) -> None:
         self._api_key = api_key.strip()
         self._model = model.strip()
@@ -100,7 +108,26 @@ class OpenAICompatibleTTSProvider(TTSProvider):
         )
         self._instructions = instructions.strip()
         self._extra_body = dict(extra_body or {})
+        self._require_private_network = bool(require_private_network)
         self._client = self._build_client()
+
+    def for_private_network_only(self) -> "OpenAICompatibleTTSProvider":
+        return OpenAICompatibleTTSProvider(
+            api_key=self._api_key,
+            model=self._model,
+            base_url=self._base_url,
+            timeout=self._timeout,
+            default_voice=self._default_voice,
+            response_format=self._response_format,
+            voices=[voice.short_name for voice in self._configured_voices],
+            instructions=self._instructions,
+            extra_body=dict(self._extra_body),
+            require_private_network=True,
+        )
+
+    @property
+    def private_network_enforced(self) -> bool:
+        return self._require_private_network
 
     @property
     def default_voice(self) -> str:
@@ -160,7 +187,7 @@ class OpenAICompatibleTTSProvider(TTSProvider):
         )
 
     def _build_client(self):
-        if OpenAI is None:
+        if OpenAI is None or self._require_private_network:
             return None
         return OpenAI(
             api_key=self._api_key or "EMPTY",
@@ -176,7 +203,7 @@ class OpenAICompatibleTTSProvider(TTSProvider):
         return self._client
 
     def _status_state(self) -> tuple[str, str]:
-        if OpenAI is None:
+        if OpenAI is None and not self._require_private_network:
             return (
                 "unavailable",
                 "OpenAI Python SDK is unavailable. Install it with: pip install openai",
@@ -206,6 +233,7 @@ class OpenAICompatibleTTSProvider(TTSProvider):
         url = validate_http_url(
             f"{self._base_url.rstrip('/')}/audio/voices",
             allow_private=True,
+            require_private=self._require_private_network,
         )
         http_request = request.Request(
             url=url,
@@ -214,8 +242,21 @@ class OpenAICompatibleTTSProvider(TTSProvider):
         )
 
         try:
-            with request.urlopen(http_request, timeout=self._timeout) as response:  # nosec B310  # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
-                payload = json.loads(response.read().decode("utf-8"))
+            opener = (
+                open_http_url(
+                    http_request,
+                    timeout_seconds=self._timeout,
+                    allow_private=True,
+                    require_private=True,
+                )
+                if self._require_private_network
+                else request.urlopen(http_request, timeout=self._timeout)  # nosec B310  # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
+            )
+            with opener as response:
+                payload_bytes = response.read(_MAX_TTS_VOICE_RESPONSE_BYTES + 1)
+            if len(payload_bytes) > _MAX_TTS_VOICE_RESPONSE_BYTES:
+                raise RuntimeError("TTS voices response is too large")
+            payload = json.loads(payload_bytes.decode("utf-8"))
         except error.HTTPError as exc:
             raise RuntimeError(f"TTS voices request failed: status={exc.code}") from exc
         except error.URLError as exc:
@@ -247,7 +288,6 @@ class OpenAICompatibleTTSProvider(TTSProvider):
         voice: str,
         speed: float | None,
     ) -> SynthesizedSpeech:
-        client = self._require_client()
         request_kwargs: dict[str, Any] = {
             "input": text,
             "model": self._model,
@@ -265,6 +305,14 @@ class OpenAICompatibleTTSProvider(TTSProvider):
         if self._extra_body:
             request_kwargs["extra_body"] = dict(self._extra_body)
 
+        if self._require_private_network:
+            return self._synthesize_private_sync(
+                request_payload=request_kwargs,
+                voice=voice,
+            )
+
+        client = self._require_client()
+
         response = None
         try:
             response = client.audio.speech.create(**request_kwargs)
@@ -278,6 +326,54 @@ class OpenAICompatibleTTSProvider(TTSProvider):
         finally:
             _close_response(response)
 
+        return SynthesizedSpeech(
+            audio_bytes=audio_bytes,
+            content_type=content_type,
+            file_extension=file_extension,
+            provider=self.name,
+            voice=voice,
+        )
+
+    def _synthesize_private_sync(
+        self,
+        *,
+        request_payload: dict[str, Any],
+        voice: str,
+    ) -> SynthesizedSpeech:
+        body = json.dumps(request_payload, ensure_ascii=False).encode("utf-8")
+        http_request = request.Request(
+            url=f"{self._base_url.rstrip('/')}/audio/speech",
+            data=body,
+            headers={
+                "Authorization": f"Bearer {self._api_key or 'EMPTY'}",
+                "Accept": "audio/*, application/octet-stream",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        try:
+            with open_http_url(
+                http_request,
+                timeout_seconds=self._timeout,
+                allow_private=True,
+                require_private=True,
+            ) as response:
+                audio_bytes = response.read(_MAX_TTS_RESPONSE_BYTES + 1)
+                content_type, file_extension = _speech_response_metadata(
+                    response,
+                    default_format=self._response_format,
+                )
+        except error.HTTPError as exc:
+            raise RuntimeError(
+                f"TTS provider request failed: status={exc.code}",
+            ) from exc
+        except error.URLError as exc:
+            raise RuntimeError("TTS provider network error") from exc
+        except ValueError as exc:
+            raise RuntimeError(f"TTS provider privacy policy rejected endpoint: {exc}") from exc
+
+        if len(audio_bytes) > _MAX_TTS_RESPONSE_BYTES:
+            raise RuntimeError("TTS provider response is too large")
         return SynthesizedSpeech(
             audio_bytes=audio_bytes,
             content_type=content_type,
@@ -304,7 +400,7 @@ def _voice_options_from_payload(
 
     voices: list[VoiceOption] = []
     seen: set[str] = set()
-    for item in payload:
+    for item in payload[:_MAX_TTS_VOICE_COUNT]:
         voice = _voice_option_from_item(item)
         if voice is None:
             continue
@@ -439,7 +535,7 @@ def _speech_response_metadata(
 
 def _response_content_type(response: Any) -> str:
     raw_response = getattr(response, "response", None)
-    headers = getattr(raw_response, "headers", None)
+    headers = getattr(raw_response, "headers", None) or getattr(response, "headers", None)
     if headers is None:
         return ""
 

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Sequence
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
 
 from ..models import LLMMessage, LLMResponse, LLMTool, message_content_to_text
 
@@ -39,3 +39,16 @@ class LLMProvider(ABC):
         content = message_content_to_text(response.message.content)
         if content:
             yield content
+
+
+@runtime_checkable
+class PrivateNetworkEnforceableProvider(Protocol):
+    """Provider capability required by Session Privacy Mode."""
+
+    @property
+    def private_network_enforced(self) -> bool: ...
+
+    def for_private_network_only(self) -> LLMProvider: ...
+
+
+__all__ = ["LLMProvider", "PrivateNetworkEnforceableProvider"]

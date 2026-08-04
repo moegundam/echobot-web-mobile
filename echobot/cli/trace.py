@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 
 from ..models import LLMMessage, message_content_to_text
+from ..security import sanitize_for_persistence
 
 
 SKILL_TOOL_NAMES = {
@@ -71,9 +72,17 @@ def build_tool_result_trace_title(tool_name: str, content: str) -> str:
 def format_json_text(text: str) -> str:
     parsed = parse_json_text(text)
     if parsed is None:
-        return text
+        sanitized_text = sanitize_for_persistence(
+            text,
+            preserve_secret_references=False,
+        )
+        return sanitized_text if isinstance(sanitized_text, str) else "[REDACTED]"
 
-    return json.dumps(parsed, ensure_ascii=False, indent=2)
+    sanitized = sanitize_for_persistence(
+        parsed,
+        preserve_secret_references=False,
+    )
+    return json.dumps(sanitized, ensure_ascii=False, indent=2)
 
 
 def parse_json_text(text: str) -> dict[str, object] | list[object] | None:

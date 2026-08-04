@@ -26,14 +26,25 @@ from echobot.gateway import (
     GatewayRuntime,
     GatewaySessionService,
     RouteSessionStore,
+    SessionDeletionJournal,
+    SessionDeletionJournalError,
+    SessionDeletionPendingError,
+    trusted_shared_session_metadata,
 )
+from echobot.gateway.egress_policy import EGRESS_SESSION_METADATA_KEY
+from echobot.app.services.roles import RoleService
+from echobot.concurrency import AsyncReentrantLock
 from echobot.orchestration import (
     ConversationCoordinator,
+    ConversationTurnRuntime,
     DecisionEngine,
     RoleCardRegistry,
     RoleplayEngine,
+    role_name_from_metadata,
+    set_role_name,
 )
 from echobot.providers.base import LLMProvider
+from echobot.session_policy import SessionExecutionPolicy
 from echobot.runtime.bootstrap import RuntimeContext
 from echobot.runtime.session_service import SessionLifecycleService
 from echobot.runtime.settings import RuntimeConfigSnapshot, RuntimeControls
@@ -90,6 +101,8 @@ class FakeCronSetupRunner:
         temperature=None,
         max_tokens=None,
         trace_run_id=None,
+        execution_context=None,
+        provider=None,
     ) -> SessionRunResult:
         del (
             image_urls,
@@ -99,6 +112,8 @@ class FakeCronSetupRunner:
             temperature,
             max_tokens,
             trace_run_id,
+            execution_context,
+            provider,
         )
         tool_call = ToolCall(
             id="cron_add_1",
@@ -185,6 +200,23 @@ def build_test_runtime(
         default_runtime_config=RuntimeConfigSnapshot(),
     )
     return context, session_store
+
+
+def build_test_gateway(context: RuntimeContext, bus: MessageBus, **kwargs):
+    async def resolve_policy(_session_name: str) -> SessionExecutionPolicy:
+        return SessionExecutionPolicy()
+
+    async def resolve_turn_runtime(
+        _session_name: str,
+    ) -> ConversationTurnRuntime:
+        return ConversationTurnRuntime(
+            agent_provider=context.agent.provider,
+            policy=SessionExecutionPolicy(),
+        )
+
+    kwargs.setdefault("session_policy_resolver", resolve_policy)
+    kwargs.setdefault("scheduled_turn_runtime_resolver", resolve_turn_runtime)
+    return GatewayRuntime(context, bus, **kwargs)
 
 
 def make_inbound(
@@ -522,6 +554,7 @@ class DeliveryStoreTests(unittest.TestCase):
             target = store.get_latest_target()
             self.assertIsNotNone(target)
             assert target is not None
+            self.assertEqual(address.session_name, store.get_latest_session_name())
             self.assertEqual("telegram", target.address.channel)
             self.assertEqual("12345", target.address.chat_id)
             self.assertEqual(9, target.metadata["message_id"])
@@ -565,10 +598,346 @@ def _gateway_scope(workspace: Path):
         route_session_store=RouteSessionStore(workspace / "route_sessions.json"),
         delivery_store=DeliveryStore(workspace / "delivery.json"),
     )
-    return SimpleNamespace(context=context, session_service=session_service), session_store
+    async def resolve_policy(_session_name: str) -> SessionExecutionPolicy:
+        return SessionExecutionPolicy()
+
+    async def resolve_turn_runtime(
+        _session_name: str,
+    ) -> ConversationTurnRuntime:
+        return ConversationTurnRuntime(
+            agent_provider=context.agent.provider,
+            policy=SessionExecutionPolicy(),
+        )
+
+    return (
+        SimpleNamespace(
+            context=context,
+            session_service=session_service,
+            resolve_session_execution_policy=resolve_policy,
+            resolve_scheduled_turn_runtime=resolve_turn_runtime,
+        ),
+        session_store,
+    )
 
 
 class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_session_cleanup_failure_preserves_session_without_finalizing(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            context, _session_store = build_test_runtime(workspace)
+            finalized: list[str] = []
+
+            async def fail_cleanup(_session_name: str) -> None:
+                raise RuntimeError("cleanup failed")
+
+            service = GatewaySessionService(
+                SessionLifecycleService(
+                    context.session_store,
+                    context.agent_session_store,
+                    coordinator=context.coordinator,
+                ),
+                route_session_store=RouteSessionStore(
+                    workspace / "route_sessions.json",
+                ),
+                session_cleanup=fail_cleanup,
+                session_finalizer=finalized.append,
+            )
+            created = await service.create_session("cleanup-finalizer-protected")
+            try:
+                with self.assertRaisesRegex(RuntimeError, "cleanup failed"):
+                    await service.delete_session(created.name)
+                preserved = await service.load_session(created.name)
+                remaining = await service.list_sessions()
+                current_name = await service.get_current_session_name()
+            finally:
+                await context.coordinator.close()
+
+            self.assertEqual(created.name, preserved.name)
+            self.assertEqual([created.name], [item.name for item in remaining])
+            self.assertEqual(created.name, current_name)
+            self.assertEqual([], finalized)
+
+    async def test_session_finalizer_runs_after_core_session_is_removed(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            context, _session_store = build_test_runtime(workspace)
+            finalizer_observations: list[str] = []
+            core_service = SessionLifecycleService(
+                context.session_store,
+                context.agent_session_store,
+                coordinator=context.coordinator,
+            )
+
+            async def verify_finalizer(session_name: str) -> None:
+                with self.assertRaises(ValueError):
+                    await core_service.load_session(session_name)
+                finalizer_observations.append(session_name)
+
+            service = GatewaySessionService(
+                core_service,
+                route_session_store=RouteSessionStore(
+                    workspace / "route_sessions.json",
+                ),
+                session_finalizer=verify_finalizer,
+            )
+            created = await service.create_session("finalizer-after-delete")
+            try:
+                deleted = await service.delete_session(created.name)
+            finally:
+                await context.coordinator.close()
+
+            self.assertTrue(deleted)
+            self.assertEqual([created.name], finalizer_observations)
+
+    async def test_session_rename_updates_core_route_and_delivery_stores(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            context, _session_store = build_test_runtime(workspace)
+            route_store = RouteSessionStore(workspace / "route_sessions.json")
+            delivery_store = DeliveryStore(workspace / "delivery.json")
+            service = GatewaySessionService(
+                SessionLifecycleService(
+                    context.session_store,
+                    context.agent_session_store,
+                    coordinator=context.coordinator,
+                ),
+                route_session_store=route_store,
+                delivery_store=delivery_store,
+            )
+            route_key = "telegram__12345__rename-success"
+            original = route_store.get_current_session(route_key)
+            delivery_store.remember(
+                original.session_name,
+                ChannelAddress(channel="telegram", chat_id="12345"),
+            )
+            await service.load_or_create_session(original.session_name)
+            try:
+                renamed = await service.rename_session(
+                    original.session_name,
+                    "renamed-session",
+                )
+                route_current = route_store.get_current_session(route_key)
+                delivery_target = delivery_store.get_session_target(renamed.name)
+                with self.assertRaises(ValueError):
+                    await service.load_session(original.session_name)
+            finally:
+                await context.coordinator.close()
+
+            self.assertEqual("renamed-session", renamed.name)
+            self.assertEqual(renamed.name, route_current.session_name)
+            self.assertIsNotNone(delivery_target)
+            self.assertIsNone(
+                delivery_store.get_session_target(original.session_name),
+            )
+
+    async def test_session_rename_rolls_back_when_route_store_rename_fails(self) -> None:
+        class FailingRouteSessionStore(RouteSessionStore):
+            fail_next_replace = False
+
+            def replace_session_name(self, old_name: str, new_name: str) -> bool:
+                changed = super().replace_session_name(old_name, new_name)
+                if self.fail_next_replace:
+                    self.fail_next_replace = False
+                    raise OSError("route store write failed")
+                return changed
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            context, _session_store = build_test_runtime(workspace)
+            route_store = FailingRouteSessionStore(workspace / "route_sessions.json")
+            delivery_store = DeliveryStore(workspace / "delivery.json")
+            service = GatewaySessionService(
+                SessionLifecycleService(
+                    context.session_store,
+                    context.agent_session_store,
+                    coordinator=context.coordinator,
+                ),
+                route_session_store=route_store,
+                delivery_store=delivery_store,
+            )
+            route_key = "telegram__12345__rename-route-failure"
+            original = route_store.get_current_session(route_key)
+            delivery_store.remember(
+                original.session_name,
+                ChannelAddress(channel="telegram", chat_id="12345"),
+            )
+            await service.load_or_create_session(original.session_name)
+            route_store.fail_next_replace = True
+            try:
+                with self.assertRaisesRegex(OSError, "route store write failed"):
+                    await service.rename_session(
+                        original.session_name,
+                        "renamed-session",
+                    )
+                restored = await service.load_session(original.session_name)
+                route_current = route_store.get_current_session(route_key)
+            finally:
+                await context.coordinator.close()
+
+            self.assertEqual(original.session_name, restored.name)
+            self.assertEqual(original.session_name, route_current.session_name)
+            self.assertIsNotNone(
+                delivery_store.get_session_target(original.session_name),
+            )
+            self.assertIsNone(
+                delivery_store.get_session_target("renamed-session"),
+            )
+
+    async def test_session_rename_rolls_back_when_delivery_store_rename_fails(self) -> None:
+        class FailingDeliveryStore(DeliveryStore):
+            fail_next_replace = False
+
+            def replace_session_name(self, old_name: str, new_name: str) -> bool:
+                changed = super().replace_session_name(old_name, new_name)
+                if self.fail_next_replace:
+                    self.fail_next_replace = False
+                    raise OSError("delivery store write failed")
+                return changed
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            context, _session_store = build_test_runtime(workspace)
+            route_store = RouteSessionStore(workspace / "route_sessions.json")
+            delivery_store = FailingDeliveryStore(workspace / "delivery.json")
+            service = GatewaySessionService(
+                SessionLifecycleService(
+                    context.session_store,
+                    context.agent_session_store,
+                    coordinator=context.coordinator,
+                ),
+                route_session_store=route_store,
+                delivery_store=delivery_store,
+            )
+            route_key = "telegram__12345__rename-delivery-failure"
+            original = route_store.get_current_session(route_key)
+            delivery_store.remember(
+                original.session_name,
+                ChannelAddress(channel="telegram", chat_id="12345"),
+            )
+            await service.load_or_create_session(original.session_name)
+            delivery_store.fail_next_replace = True
+            try:
+                with self.assertRaisesRegex(OSError, "delivery store write failed"):
+                    await service.rename_session(
+                        original.session_name,
+                        "renamed-session",
+                    )
+                restored = await service.load_session(original.session_name)
+                route_current = route_store.get_current_session(route_key)
+            finally:
+                await context.coordinator.close()
+
+            self.assertEqual(original.session_name, restored.name)
+            self.assertEqual(original.session_name, route_current.session_name)
+            self.assertIsNotNone(
+                delivery_store.get_session_target(original.session_name),
+            )
+            self.assertIsNone(
+                delivery_store.get_session_target("renamed-session"),
+            )
+
+    async def test_session_rename_reports_stable_error_when_rollback_fails(self) -> None:
+        class UnrecoverableRouteSessionStore(RouteSessionStore):
+            replace_calls = 0
+
+            def replace_session_name(self, old_name: str, new_name: str) -> bool:
+                self.replace_calls += 1
+                changed = super().replace_session_name(old_name, new_name)
+                if self.replace_calls == 1:
+                    raise OSError("route store write failed")
+                raise OSError("route rollback failed")
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            context, _session_store = build_test_runtime(workspace)
+            route_store = UnrecoverableRouteSessionStore(
+                workspace / "route_sessions.json",
+            )
+            service = GatewaySessionService(
+                SessionLifecycleService(
+                    context.session_store,
+                    context.agent_session_store,
+                    coordinator=context.coordinator,
+                ),
+                route_session_store=route_store,
+            )
+            route_key = "telegram__12345__rename-incomplete-rollback"
+            original = route_store.get_current_session(route_key)
+            await service.load_or_create_session(original.session_name)
+            try:
+                with self.assertRaisesRegex(
+                    RuntimeError,
+                    "^Gateway Session rename failed and rollback was incomplete$",
+                ) as captured:
+                    await service.rename_session(
+                        original.session_name,
+                        "renamed-session",
+                    )
+                restored = await service.load_session(original.session_name)
+            finally:
+                await context.coordinator.close()
+
+            self.assertIsInstance(captured.exception.__cause__, OSError)
+            self.assertEqual(original.session_name, restored.name)
+
+    async def test_route_session_delete_runs_session_policy_cleanup(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            context, _session_store = build_test_runtime(workspace)
+            cleaned: list[str] = []
+            service = GatewaySessionService(
+                SessionLifecycleService(
+                    context.session_store,
+                    context.agent_session_store,
+                    coordinator=context.coordinator,
+                ),
+                route_session_store=RouteSessionStore(
+                    workspace / "route_sessions.json",
+                ),
+                delivery_store=DeliveryStore(workspace / "delivery.json"),
+                session_cleanup=cleaned.append,
+            )
+            route_key = "telegram__12345__policy"
+            current = await service.current_route_session(route_key)
+            await service.load_or_create_session(current.session_name)
+            try:
+                deleted = await service.delete_current_route_session(route_key)
+            finally:
+                await context.coordinator.close()
+
+            self.assertEqual(current.session_name, deleted.deleted.session_name)
+            self.assertEqual([current.session_name], cleaned)
+
+    async def test_session_cleanup_failure_preserves_primary_session(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            context, _session_store = build_test_runtime(workspace)
+
+            async def fail_cleanup(_session_name: str) -> None:
+                raise RuntimeError("cleanup failed")
+
+            service = GatewaySessionService(
+                SessionLifecycleService(
+                    context.session_store,
+                    context.agent_session_store,
+                    coordinator=context.coordinator,
+                ),
+                route_session_store=RouteSessionStore(
+                    workspace / "route_sessions.json",
+                ),
+                delivery_store=DeliveryStore(workspace / "delivery.json"),
+                session_cleanup=fail_cleanup,
+            )
+            created = await service.create_session("cleanup-protected")
+            try:
+                with self.assertRaisesRegex(RuntimeError, "cleanup failed"):
+                    await service.delete_session(created.name)
+                preserved = await service.load_session(created.name)
+            finally:
+                await context.coordinator.close()
+
+            self.assertEqual(created.name, preserved.name)
+
     async def test_bound_session_lookup_rejects_legacy_duplicate_bindings(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             workspace = Path(temp_dir)
@@ -610,7 +979,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
                     "beta@example.test": beta_scope,
                 }[user_id]
 
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 parent_context,
                 bus,
                 runtime_for_user=runtime_for_user,
@@ -661,6 +1030,91 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 beta_session_store.get_current_session_name(),
             )
 
+    async def test_untrusted_requested_session_stays_in_user_scope(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            parent_context, parent_session_store = build_test_runtime(
+                workspace / "parent"
+            )
+            alpha_scope, alpha_session_store = _gateway_scope(workspace / "alpha")
+            bus = MessageBus()
+
+            async def runtime_for_user(_user_id: str):
+                return alpha_scope
+
+            gateway = build_test_gateway(
+                parent_context,
+                bus,
+                runtime_for_user=runtime_for_user,
+            )
+            inbound = make_inbound(
+                "hello alpha",
+                chat_id="shared-chat",
+                user_id="alpha@example.test",
+            )
+            inbound.metadata["session_name"] = "requested-session"
+
+            try:
+                await gateway.handle_inbound_message(inbound)
+                outbound = await asyncio.wait_for(
+                    bus.consume_outbound(),
+                    timeout=0.2,
+                )
+            finally:
+                await parent_context.coordinator.close()
+                await alpha_scope.context.coordinator.close()
+
+            self.assertEqual("pong", outbound.text)
+            self.assertEqual([], parent_session_store.list_sessions())
+            self.assertEqual(
+                "requested-session",
+                alpha_session_store.get_current_session_name(),
+            )
+
+    async def test_trusted_requested_session_can_use_shared_scope(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            parent_context, parent_session_store = build_test_runtime(
+                workspace / "parent"
+            )
+            alpha_scope, alpha_session_store = _gateway_scope(workspace / "alpha")
+            bus = MessageBus()
+
+            async def runtime_for_user(_user_id: str):
+                return alpha_scope
+
+            gateway = build_test_gateway(
+                parent_context,
+                bus,
+                runtime_for_user=runtime_for_user,
+            )
+            inbound = make_inbound(
+                "hello shared",
+                chat_id="shared-chat",
+                user_id="alpha@example.test",
+            )
+            inbound.metadata = trusted_shared_session_metadata(
+                "trusted-shared",
+                metadata=inbound.metadata,
+            )
+
+            try:
+                await gateway.handle_inbound_message(inbound)
+                outbound = await asyncio.wait_for(
+                    bus.consume_outbound(),
+                    timeout=0.2,
+                )
+            finally:
+                await parent_context.coordinator.close()
+                await alpha_scope.context.coordinator.close()
+
+            self.assertEqual("pong", outbound.text)
+            self.assertEqual([], alpha_session_store.list_sessions())
+            self.assertEqual(
+                "trusted-shared",
+                parent_session_store.get_current_session_name(),
+            )
+
     async def test_inbound_user_id_with_bound_channel_uses_shared_session(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             workspace = Path(temp_dir)
@@ -675,7 +1129,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             async def runtime_for_user(_user_id: str):
                 return alpha_scope
 
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 parent_context,
                 bus,
                 runtime_for_user=runtime_for_user,
@@ -702,7 +1156,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([], list(alpha_session_store.base_dir.glob("*.jsonl")))
             self.assertEqual(2, len(parent_session_store.load_session("event-stage").history))
 
-    async def test_inbound_user_id_with_channel_default_session_uses_shared_session(self) -> None:
+    async def test_inbound_user_id_with_channel_default_session_uses_private_runtime(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             workspace = Path(temp_dir)
             parent_context, parent_session_store = build_test_runtime(workspace / "parent")
@@ -712,7 +1166,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             async def runtime_for_user(_user_id: str):
                 return alpha_scope
 
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 parent_context,
                 bus,
                 runtime_for_user=runtime_for_user,
@@ -736,8 +1190,77 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 await alpha_scope.context.coordinator.close()
 
             self.assertEqual("pong", outbound.text)
-            self.assertEqual([], list(alpha_session_store.base_dir.glob("*.jsonl")))
-            self.assertEqual(2, len(parent_session_store.load_session("event-stage").history))
+            self.assertEqual([], list(parent_session_store.base_dir.glob("*.jsonl")))
+            self.assertEqual(1, len(alpha_session_store.list_sessions()))
+            alpha_session = alpha_session_store.get_current_session_name()
+            assert alpha_session is not None
+            self.assertEqual(2, len(alpha_session_store.load_session(alpha_session).history))
+
+    async def test_inbound_user_ids_with_channel_default_session_do_not_share_runtime(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            parent_context, _parent_session_store = build_test_runtime(workspace / "parent")
+            alpha_scope, alpha_session_store = _gateway_scope(workspace / "alpha")
+            beta_scope, beta_session_store = _gateway_scope(workspace / "beta")
+            bus = MessageBus()
+
+            async def runtime_for_user(user_id: str):
+                return {
+                    "alpha@example.test": alpha_scope,
+                    "beta@example.test": beta_scope,
+                }[user_id]
+
+            gateway = build_test_gateway(
+                parent_context,
+                bus,
+                runtime_for_user=runtime_for_user,
+            )
+            alpha_session_a: str | None = None
+            alpha_session_b: str | None = None
+            outbound_alpha = make_inbound(
+                "hello alpha",
+                message_id=1,
+                chat_id="shared-chat",
+                user_id="alpha@example.test",
+            )
+            outbound_alpha.metadata["channel_default_session_name"] = "event-stage"
+            outbound_beta = make_inbound(
+                "hello beta",
+                message_id=2,
+                chat_id="shared-chat",
+                user_id="beta@example.test",
+            )
+            outbound_beta.metadata["channel_default_session_name"] = "event-stage"
+
+            try:
+                await gateway.handle_inbound_message(outbound_alpha)
+                alpha_outbound = await asyncio.wait_for(
+                    bus.consume_outbound(),
+                    timeout=0.2,
+                )
+
+                await gateway.handle_inbound_message(outbound_beta)
+                beta_outbound = await asyncio.wait_for(
+                    bus.consume_outbound(),
+                    timeout=0.2,
+                )
+
+                alpha_session_a = alpha_session_store.get_current_session_name()
+                alpha_session_b = beta_session_store.get_current_session_name()
+            finally:
+                await parent_context.coordinator.close()
+                await alpha_scope.context.coordinator.close()
+                await beta_scope.context.coordinator.close()
+
+            self.assertEqual("pong", alpha_outbound.text)
+            self.assertEqual("pong", beta_outbound.text)
+            self.assertIsNotNone(alpha_session_a)
+            self.assertIsNotNone(alpha_session_b)
+            self.assertNotEqual(alpha_session_a, alpha_session_b)
+            self.assertEqual(1, len(alpha_session_store.list_sessions()))
+            self.assertEqual(1, len(beta_session_store.list_sessions()))
+            self.assertEqual(2, len(alpha_session_store.load_session(alpha_session_a).history))
+            self.assertEqual(2, len(beta_session_store.load_session(alpha_session_b).history))
 
     async def test_handle_inbound_message_routes_response_and_remembers_delivery(
         self,
@@ -748,7 +1271,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             bus = MessageBus()
             delivery_store = DeliveryStore(workspace / "delivery.json")
             route_session_store = RouteSessionStore(workspace / "route_sessions.json")
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 delivery_store=delivery_store,
@@ -788,7 +1311,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             ) -> None:
                 captured_events.append((session_name, outbound))
 
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 stage_event_publisher=publish_stage_event,
@@ -833,7 +1356,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             ) -> None:
                 captured_events.append((session_name, outbound))
 
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 session_service=session_service,
@@ -865,6 +1388,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 delivery_store=delivery_store,
             )
             captured_events: list[tuple[str, OutboundMessage]] = []
+            context_changes: list[tuple[str, str]] = []
 
             async def publish_stage_event(
                 session_name: str,
@@ -872,11 +1396,18 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             ) -> None:
                 captured_events.append((session_name, outbound))
 
-            gateway = GatewayRuntime(
+            async def notify_context_change(
+                session_name: str,
+                reason: str,
+            ) -> None:
+                context_changes.append((session_name, reason))
+
+            gateway = build_test_gateway(
                 context,
                 bus,
                 session_service=session_service,
                 stage_event_publisher=publish_stage_event,
+                runtime_context_change_notifier=notify_context_change,
             )
             inbound = make_inbound("ping", message_id=17, user_id="u1")
             inbound.metadata["session_name"] = "front-stage"
@@ -889,6 +1420,10 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             stored_session = session_store.load_session("front-stage")
             self.assertEqual("front-stage", stored_session.name)
             self.assertEqual("chat_only", stored_session.metadata["route_mode"])
+            self.assertEqual(
+                [("front-stage", "gateway_session_initialized")],
+                context_changes,
+            )
             self.assertFalse(route_session_store.path.exists())
             target = delivery_store.get_session_target("front-stage")
             self.assertIsNotNone(target)
@@ -915,7 +1450,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 captured_events.append((session_name, outbound))
 
             context.coordinator.handle_user_turn = fail_turn  # type: ignore[method-assign]
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 delivery_store=delivery_store,
@@ -937,7 +1472,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             bus = MessageBus()
             delivery_store = DeliveryStore(workspace / "delivery.json")
             route_session_store = RouteSessionStore(workspace / "route_sessions.json")
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 delivery_store=delivery_store,
@@ -977,7 +1512,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             bus = MessageBus()
             delivery_store = DeliveryStore(workspace / "delivery.json")
             route_session_store = RouteSessionStore(workspace / "route_sessions.json")
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 delivery_store=delivery_store,
@@ -1010,7 +1545,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             bus = MessageBus()
             delivery_store = DeliveryStore(workspace / "delivery.json")
             route_session_store = RouteSessionStore(workspace / "route_sessions.json")
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 delivery_store=delivery_store,
@@ -1057,7 +1592,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             bus = MessageBus()
             delivery_store = DeliveryStore(workspace / "delivery.json")
             route_session_store = RouteSessionStore(workspace / "route_sessions.json")
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 delivery_store=delivery_store,
@@ -1097,7 +1632,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             bus = MessageBus()
             delivery_store = DeliveryStore(workspace / "delivery.json")
             route_session_store = RouteSessionStore(workspace / "route_sessions.json")
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 delivery_store=delivery_store,
@@ -1141,14 +1676,14 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 outbound.content[0]["file_attachment"]["name"],
             )
 
-    async def test_role_commands_return_shared_role_responses(self) -> None:
+    async def test_role_commands_are_read_only_in_gateway(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             workspace = Path(temp_dir)
             context, _session_store = build_test_runtime(workspace)
             bus = MessageBus()
             delivery_store = DeliveryStore(workspace / "delivery.json")
             route_session_store = RouteSessionStore(workspace / "route_sessions.json")
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 delivery_store=delivery_store,
@@ -1173,7 +1708,10 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual("Current role: default", current.text)
             self.assertIn("Available roles:", listed.text)
             self.assertIn("* default", listed.text)
-            self.assertEqual("Switched role to: default", switched.text)
+            self.assertEqual(
+                "Admin access is required; use EchoBot Admin or Console.",
+                switched.text,
+            )
 
     async def test_gateway_smoke_command_replies_exactly(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -1188,7 +1726,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             ) -> None:
                 captured_events.append((session_name, outbound))
 
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 delivery_store=DeliveryStore(workspace / "delivery.json"),
@@ -1204,14 +1742,14 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual("DISCORD_OK", outbound.text)
             self.assertEqual("DISCORD_OK", captured_events[0][1].text)
 
-    async def test_runtime_command_can_toggle_task_start_tip(self) -> None:
+    async def test_runtime_command_is_read_only_in_gateway(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             workspace = Path(temp_dir)
             context, session_store = build_test_runtime(workspace)
             bus = MessageBus()
             delivery_store = DeliveryStore(workspace / "delivery.json")
             route_session_store = RouteSessionStore(workspace / "route_sessions.json")
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 delivery_store=delivery_store,
@@ -1232,21 +1770,20 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             )
             disabled = await bus.consume_outbound()
             self.assertEqual(
-                "Updated runtime setting: delegated_ack_enabled = off",
+                "Admin access is required; use EchoBot Admin or Console.",
                 disabled.text,
             )
-            self.assertFalse(context.coordinator.delegated_ack_enabled)
+            self.assertTrue(context.coordinator.delegated_ack_enabled)
 
             settings_path = workspace / ".echobot" / "runtime_settings.json"
-            self.assertTrue(settings_path.exists())
+            self.assertFalse(settings_path.exists())
 
             inbound = make_inbound("Please set a cron reminder", message_id=26)
             await gateway.handle_inbound_message(inbound)
 
             outbound = await asyncio.wait_for(bus.consume_outbound(), timeout=0.2)
-            self.assertEqual("done", outbound.text)
-            self.assertTrue(outbound.metadata["async_result"])
-            self.assertEqual("completed", outbound.metadata["job_status"])
+            self.assertEqual("pong", outbound.text)
+            self.assertNotIn("async_result", outbound.metadata)
 
             with self.assertRaises(asyncio.TimeoutError):
                 await asyncio.wait_for(bus.consume_outbound(), timeout=0.05)
@@ -1255,20 +1792,30 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             session = session_store.load_session(current_session.session_name)
             history_contents = [message.content for message in session.history]
             self.assertNotIn("working", history_contents)
-            self.assertIn("done", history_contents)
+            self.assertNotIn("done", history_contents)
+            self.assertIn("pong", history_contents)
 
-    async def test_route_mode_command_can_switch_per_route_session(self) -> None:
+    async def test_gateway_route_mode_can_only_restrict_route_session(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             workspace = Path(temp_dir)
             context, session_store = build_test_runtime(workspace)
             bus = MessageBus()
             delivery_store = DeliveryStore(workspace / "delivery.json")
             route_session_store = RouteSessionStore(workspace / "route_sessions.json")
-            gateway = GatewayRuntime(
+            context_changes: list[tuple[str, str]] = []
+
+            async def notify_context_change(
+                session_name: str,
+                reason: str,
+            ) -> None:
+                context_changes.append((session_name, reason))
+
+            gateway = build_test_gateway(
                 context,
                 bus,
                 delivery_store=delivery_store,
                 route_session_store=route_session_store,
+                runtime_context_change_notifier=notify_context_change,
             )
             route_key = make_inbound("ping").route_key
 
@@ -1290,6 +1837,10 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             current_route_session = route_session_store.get_current_session(route_key)
             session = session_store.load_session(current_route_session.session_name)
             self.assertEqual("chat_only", session.metadata["route_mode"])
+            self.assertEqual(
+                [(current_route_session.session_name, "gateway_route_mode_changed")],
+                context_changes,
+            )
 
             await gateway.handle_inbound_message(
                 make_inbound("Please set a cron reminder", message_id=29),
@@ -1306,42 +1857,110 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             )
             switched_to_agent = await bus.consume_outbound()
             self.assertEqual(
-                "Switched route mode to: force_agent",
+                "Admin access is required; use EchoBot Admin or Console.",
                 switched_to_agent.text,
             )
-            self.assertTrue(context.coordinator.delegated_ack_enabled)
-
-            original_touch_route_session = gateway._session_service.touch_route_session
-
-            async def slow_touch_route_session(*args, **kwargs):
-                await asyncio.sleep(0.05)
-                return await original_touch_route_session(*args, **kwargs)
-
-            gateway._session_service.touch_route_session = slow_touch_route_session
+            session = session_store.load_session(current_route_session.session_name)
+            self.assertEqual("chat_only", session.metadata["route_mode"])
+            self.assertEqual(1, len(context_changes))
 
             await gateway.handle_inbound_message(
                 make_inbound("How are you today?", message_id=31),
             )
             first = await asyncio.wait_for(bus.consume_outbound(), timeout=0.2)
-            second = await asyncio.wait_for(bus.consume_outbound(), timeout=0.2)
+            self.assertEqual("pong", first.text)
+            with self.assertRaises(asyncio.TimeoutError):
+                await asyncio.wait_for(bus.consume_outbound(), timeout=0.05)
 
-            self.assertEqual("working", first.text)
-            self.assertEqual("done", second.text)
-            self.assertTrue(second.metadata["async_result"])
+    async def test_gateway_configuration_mutations_require_admin(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            context, session_store = build_test_runtime(workspace)
+            bus = MessageBus()
+            route_session_store = RouteSessionStore(workspace / "route_sessions.json")
+            gateway = build_test_gateway(
+                context,
+                bus,
+                delivery_store=DeliveryStore(workspace / "delivery.json"),
+                route_session_store=route_session_store,
+            )
+
+            await gateway.handle_inbound_message(
+                make_inbound("/role set default", message_id=301),
+            )
+            role_result = await bus.consume_outbound()
+            await gateway.handle_inbound_message(
+                make_inbound(
+                    "/runtime set delegated_ack_enabled off",
+                    message_id=302,
+                ),
+            )
+            runtime_result = await bus.consume_outbound()
+            await gateway.handle_inbound_message(
+                make_inbound("/route agent", message_id=303),
+            )
+            route_result = await bus.consume_outbound()
+
+            denial = "Admin access is required; use EchoBot Admin or Console."
+            self.assertEqual(denial, role_result.text)
+            self.assertEqual(denial, runtime_result.text)
+            self.assertEqual(denial, route_result.text)
+            self.assertTrue(context.coordinator.delegated_ack_enabled)
+            self.assertFalse((workspace / ".echobot" / "runtime_settings.json").exists())
+            self.assertEqual([], list(session_store.base_dir.glob("*.jsonl")))
+
+    async def test_private_route_session_ignores_legacy_force_agent_metadata(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            context, session_store = build_test_runtime(workspace)
+            bus = MessageBus()
+            route_session_store = RouteSessionStore(workspace / "route_sessions.json")
+            gateway = build_test_gateway(
+                context,
+                bus,
+                delivery_store=DeliveryStore(workspace / "delivery.json"),
+                route_session_store=route_session_store,
+            )
+            inbound = make_inbound("Please set a cron reminder", message_id=304)
+            route_session = route_session_store.get_current_session(
+                inbound.route_key,
+            )
+            session = session_store.load_or_create_session(route_session.session_name)
+            session.metadata["route_mode"] = "force_agent"
+            session_store.save_session(session)
+
+            await gateway.handle_inbound_message(inbound)
+            outbound = await asyncio.wait_for(bus.consume_outbound(), timeout=0.2)
+
+            self.assertEqual("pong", outbound.text)
+            self.assertNotIn("async_result", outbound.metadata)
+            with self.assertRaises(asyncio.TimeoutError):
+                await asyncio.wait_for(bus.consume_outbound(), timeout=0.05)
 
     async def test_agent_style_message_returns_immediate_and_final_reply(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             workspace = Path(temp_dir)
-            context, _session_store = build_test_runtime(workspace)
+            context, session_store = build_test_runtime(workspace)
             bus = MessageBus()
             delivery_store = DeliveryStore(workspace / "delivery.json")
             route_session_store = RouteSessionStore(workspace / "route_sessions.json")
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 delivery_store=delivery_store,
                 route_session_store=route_session_store,
             )
+            bound = session_store.create_session("admin-agent")
+            bound.metadata.update(
+                {
+                    "channel_type": "telegram",
+                    "channel_integration_id": "telegram",
+                    "route_mode": "auto",
+                }
+            )
+            session_store.save_session(bound)
 
             await gateway.handle_inbound_message(
                 make_inbound("Please set a cron reminder", message_id=8),
@@ -1365,12 +1984,21 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             bus = MessageBus()
             delivery_store = DeliveryStore(workspace / "delivery.json")
             route_session_store = RouteSessionStore(workspace / "route_sessions.json")
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 delivery_store=delivery_store,
                 route_session_store=route_session_store,
             )
+            bound = session_store.create_session("admin-agent")
+            bound.metadata.update(
+                {
+                    "channel_type": "telegram",
+                    "channel_integration_id": "telegram",
+                    "route_mode": "auto",
+                }
+            )
+            session_store.save_session(bound)
 
             inbound = make_inbound("Please set a cron reminder", message_id=8)
             await gateway.handle_inbound_message(inbound)
@@ -1383,8 +2011,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(asyncio.TimeoutError):
                 await asyncio.wait_for(bus.consume_outbound(), timeout=0.05)
 
-            current = route_session_store.get_current_session(inbound.route_key)
-            session = session_store.load_session(current.session_name)
+            session = session_store.load_session("admin-agent")
             history_contents = [message.content for message in session.history]
             self.assertNotIn("working", history_contents)
             self.assertIn("done", history_contents)
@@ -1396,7 +2023,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             bus = MessageBus()
             delivery_store = DeliveryStore(workspace / "delivery.json")
             route_session_store = RouteSessionStore(workspace / "route_sessions.json")
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 delivery_store=delivery_store,
@@ -1404,11 +2031,16 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             )
 
             inbound = make_inbound("Please set a cron reminder", message_id=8)
-            await gateway.handle_inbound_message(inbound)
-            first = await asyncio.wait_for(bus.consume_outbound(), timeout=0.2)
-            self.assertEqual("working", first.text)
-
-            current = route_session_store.get_current_session(inbound.route_key)
+            current = await gateway._session_service.current_route_session(
+                inbound.route_key,
+            )
+            execution = await context.coordinator.handle_user_turn(
+                current.session_name,
+                inbound.text,
+                route_mode="force_agent",
+            )
+            self.assertTrue(execution.delegated)
+            self.assertFalse(execution.completed)
             visible_path = session_store.base_dir / f"{current.session_name}.jsonl"
             agent_path = (
                 context.agent_session_store.base_dir / f"{current.session_name}.jsonl"
@@ -1419,8 +2051,13 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 make_inbound("/delete", message_id=9),
             )
             deleted = await asyncio.wait_for(bus.consume_outbound(), timeout=0.2)
+            replacement = route_session_store.get_current_session(inbound.route_key)
 
             self.assertIn("fresh one", deleted.text)
+            self.assertEqual(
+                replacement.session_name,
+                deleted.delivery_policy[EGRESS_SESSION_METADATA_KEY],
+            )
             self.assertFalse(visible_path.exists())
             self.assertFalse(agent_path.exists())
 
@@ -1428,7 +2065,6 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
             self.assertFalse(visible_path.exists())
             self.assertFalse(agent_path.exists())
-            replacement = route_session_store.get_current_session(inbound.route_key)
             self.assertNotEqual(current.session_name, replacement.session_name)
 
     async def test_same_route_messages_are_serialized(self) -> None:
@@ -1438,7 +2074,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             bus = MessageBus()
             delivery_store = DeliveryStore(workspace / "delivery.json")
             route_session_store = RouteSessionStore(workspace / "route_sessions.json")
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 delivery_store=delivery_store,
@@ -1497,7 +2133,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             bus = MessageBus()
             delivery_store = DeliveryStore(workspace / "delivery.json")
             route_session_store = RouteSessionStore(workspace / "route_sessions.json")
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 delivery_store=delivery_store,
@@ -1546,7 +2182,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             ) -> None:
                 captured_events.append((session_name, outbound))
 
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 delivery_store=delivery_store,
@@ -1574,7 +2210,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             bus = MessageBus()
             delivery_store = DeliveryStore(workspace / "delivery.json")
             route_session_store = RouteSessionStore(workspace / "route_sessions.json")
-            gateway = GatewayRuntime(
+            gateway = build_test_gateway(
                 context,
                 bus,
                 delivery_store=delivery_store,
@@ -1631,3 +2267,612 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(first_session_path.exists())
             self.assertIsNone(delivery_store.get_session_target(first.session_name))
             self.assertIsNotNone(delivery_store.get_session_target(second.session_name))
+
+
+class GatewaySessionBindingLockTests(unittest.IsolatedAsyncioTestCase):
+    async def test_gateway_delete_waits_for_shared_binding_lock(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            context, _session_store = build_test_runtime(workspace)
+            binding_lock = AsyncReentrantLock()
+            gateway = GatewaySessionService(
+                SessionLifecycleService(
+                    context.session_store,
+                    context.agent_session_store,
+                    coordinator=context.coordinator,
+                ),
+                route_session_store=RouteSessionStore(
+                    workspace / "route_sessions.json",
+                ),
+                session_binding_lock=binding_lock,
+            )
+            try:
+                created = await gateway.create_session("demo")
+                lock_held = asyncio.Event()
+                release_lock = asyncio.Event()
+
+                async def hold_binding_lock() -> None:
+                    async with binding_lock:
+                        lock_held.set()
+                        await release_lock.wait()
+
+                holder = asyncio.create_task(hold_binding_lock())
+                await lock_held.wait()
+                delete_task = asyncio.create_task(gateway.delete_session(created.name))
+                await asyncio.sleep(0)
+                self.assertFalse(delete_task.done())
+                release_lock.set()
+                await holder
+                self.assertTrue(await delete_task)
+
+                recreated = await gateway.create_session("reentrant")
+                async with binding_lock:
+                    renamed = await gateway.rename_session(
+                        recreated.name,
+                        "reentered",
+                    )
+            finally:
+                await context.coordinator.close()
+
+            self.assertEqual("reentered", renamed.name)
+
+    async def test_gateway_rename_waits_for_role_delete_binding_transaction(
+        self,
+    ) -> None:
+        class BlockingRoleService(RoleService):
+            def __init__(self, *args, **kwargs) -> None:
+                super().__init__(*args, **kwargs)
+                self.snapshot_complete = asyncio.Event()
+                self.allow_delete_to_continue = asyncio.Event()
+
+            async def _session_names_using_role(self, role_name: str) -> list[str]:
+                session_names = await super()._session_names_using_role(role_name)
+                self.snapshot_complete.set()
+                await self.allow_delete_to_continue.wait()
+                return session_names
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            context, _session_store = build_test_runtime(workspace)
+            binding_lock = AsyncReentrantLock()
+            gateway = GatewaySessionService(
+                SessionLifecycleService(
+                    context.session_store,
+                    context.agent_session_store,
+                    coordinator=context.coordinator,
+                ),
+                route_session_store=RouteSessionStore(
+                    workspace / "route_sessions.json",
+                ),
+                session_binding_lock=binding_lock,
+            )
+            roles = BlockingRoleService(
+                context.role_registry,
+                gateway,
+                binding_lock=binding_lock,
+            )
+            try:
+                await roles.create_role("Host", "Host prompt")
+                created = await gateway.create_session("demo")
+                await gateway.update_session_metadata(
+                    created.name,
+                    lambda metadata: set_role_name(metadata, "host"),
+                )
+
+                delete_task = asyncio.create_task(roles.delete_role("host"))
+                await roles.snapshot_complete.wait()
+                rename_task = asyncio.create_task(
+                    gateway.rename_session(created.name, "renamed"),
+                )
+                await asyncio.sleep(0)
+                self.assertFalse(rename_task.done())
+
+                roles.allow_delete_to_continue.set()
+                deleted, renamed = await asyncio.gather(delete_task, rename_task)
+            finally:
+                await context.coordinator.close()
+
+            self.assertEqual("host", deleted)
+            self.assertEqual("renamed", renamed.name)
+            self.assertIsNone(context.role_registry.get("host"))
+            final_session = await gateway.load_session("renamed")
+            self.assertEqual(
+                "default",
+                role_name_from_metadata(final_session.metadata),
+            )
+
+
+class GatewaySessionDeletionJournalTests(unittest.IsolatedAsyncioTestCase):
+    def _service(
+        self,
+        context: RuntimeContext,
+        workspace: Path,
+        *,
+        route_store: RouteSessionStore | None = None,
+        delivery_store: DeliveryStore | None = None,
+        finalizer=None,
+    ) -> GatewaySessionService:
+        return GatewaySessionService(
+            SessionLifecycleService(
+                context.session_store,
+                context.agent_session_store,
+                coordinator=context.coordinator,
+            ),
+            route_session_store=route_store
+            or RouteSessionStore(workspace / "route_sessions.json"),
+            delivery_store=delivery_store
+            or DeliveryStore(workspace / "delivery.json"),
+            session_finalizer=finalizer,
+        )
+
+    async def test_journal_rejects_out_of_order_stage_before_persisting_it(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "session_deletions.json"
+            journal = SessionDeletionJournal(path)
+            journal.begin("demo")
+
+            with self.assertRaisesRegex(
+                SessionDeletionJournalError,
+                "journal is invalid",
+            ):
+                journal.mark_stage("demo", "delivery_cleaned")
+
+            current = journal.get("demo")
+            self.assertIsNotNone(current)
+            assert current is not None
+            self.assertFalse(current.delivery_cleaned)
+            reloaded = SessionDeletionJournal(path).get("demo")
+            self.assertEqual(current, reloaded)
+
+    async def test_finalizer_failure_blocks_recreation_until_retry(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            context, _session_store = build_test_runtime(workspace)
+            calls = 0
+
+            async def fail_once(_session_name: str) -> None:
+                nonlocal calls
+                calls += 1
+                if calls == 1:
+                    raise OSError("finalizer write failed")
+
+            service = self._service(context, workspace, finalizer=fail_once)
+            created = await service.create_session("finalizer-pending")
+            try:
+                with self.assertRaisesRegex(OSError, "finalizer write failed"):
+                    await service.delete_session(created.name)
+                with self.assertRaises(SessionDeletionPendingError):
+                    await service.load_or_create_session(created.name)
+                with self.assertRaises(SessionDeletionPendingError):
+                    await service.create_session(created.name)
+                with self.assertRaises(SessionDeletionPendingError):
+                    await service.rename_session("default", created.name)
+
+                self.assertTrue(await service.delete_session(created.name))
+                recreated = await service.create_session(created.name)
+            finally:
+                await context.coordinator.close()
+
+            self.assertEqual(created.name, recreated.name)
+            self.assertEqual(2, calls)
+
+    async def test_route_cleanup_failure_reconciles_after_restart(self) -> None:
+        class FailOnceRouteSessionStore(RouteSessionStore):
+            def __init__(self, path: Path) -> None:
+                super().__init__(path)
+                self.fail_next_remove = True
+
+            def remove_session(self, session_name: str) -> bool:
+                if self.fail_next_remove:
+                    self.fail_next_remove = False
+                    raise OSError("route removal failed")
+                return super().remove_session(session_name)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            context, _session_store = build_test_runtime(workspace)
+            route_key = "telegram__route-cleanup-failure"
+            route_store = FailOnceRouteSessionStore(workspace / "route_sessions.json")
+            delivery_store = DeliveryStore(workspace / "delivery.json")
+            service = self._service(
+                context,
+                workspace,
+                route_store=route_store,
+                delivery_store=delivery_store,
+            )
+            route = route_store.get_current_session(route_key)
+            await service.load_or_create_session(route.session_name)
+            delivery_store.remember(
+                route.session_name,
+                ChannelAddress(channel="telegram", chat_id="42"),
+            )
+            try:
+                with self.assertRaisesRegex(OSError, "route removal failed"):
+                    await service.delete_session(route.session_name)
+                with self.assertRaises(SessionDeletionPendingError):
+                    await service.load_or_create_session(route.session_name)
+
+                restarted = self._service(
+                    context,
+                    workspace,
+                    route_store=RouteSessionStore(workspace / "route_sessions.json"),
+                    delivery_store=DeliveryStore(workspace / "delivery.json"),
+                )
+                await restarted.reconcile_pending_deletions()
+                replacement = await restarted.current_route_session(route_key)
+            finally:
+                await context.coordinator.close()
+
+            self.assertNotEqual(route.session_name, replacement.session_name)
+            self.assertIsNone(
+                DeliveryStore(workspace / "delivery.json").get_session_target(
+                    route.session_name,
+                ),
+            )
+            recreated = await restarted.create_session(route.session_name)
+            self.assertEqual(route.session_name, recreated.name)
+
+    async def test_delivery_cleanup_failure_retries_when_core_is_already_missing(self) -> None:
+        class FailOnceDeliveryStore(DeliveryStore):
+            def __init__(self, path: Path) -> None:
+                super().__init__(path)
+                self.fail_next_forget = True
+
+            def forget(self, session_name: str) -> None:
+                if self.fail_next_forget:
+                    self.fail_next_forget = False
+                    raise OSError("delivery forget failed")
+                super().forget(session_name)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            context, _session_store = build_test_runtime(workspace)
+            delivery_store = FailOnceDeliveryStore(workspace / "delivery.json")
+            service = self._service(
+                context,
+                workspace,
+                delivery_store=delivery_store,
+            )
+            created = await service.create_session("delivery-pending")
+            delivery_store.remember(
+                created.name,
+                ChannelAddress(channel="discord", chat_id="77"),
+            )
+            try:
+                with self.assertRaisesRegex(OSError, "delivery forget failed"):
+                    await service.delete_session(created.name)
+                with self.assertRaises(ValueError):
+                    await service._session_service.load_session(created.name)
+
+                self.assertTrue(await service.delete_session(created.name))
+            finally:
+                await context.coordinator.close()
+
+            self.assertIsNone(delivery_store.get_session_target(created.name))
+            recreated = await service.create_session(created.name)
+            self.assertEqual(created.name, recreated.name)
+
+    async def test_route_delete_uses_durable_lifecycle_and_returns_replacement(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            context, _session_store = build_test_runtime(workspace)
+            service = self._service(context, workspace)
+            route_key = "discord__route-delete-result"
+            current = await service.current_route_session(route_key)
+            await service.load_or_create_session(current.session_name)
+            try:
+                result = await service.delete_current_route_session(route_key)
+                with self.assertRaises(ValueError):
+                    await service._session_service.load_session(
+                        current.session_name,
+                    )
+            finally:
+                await context.coordinator.close()
+
+            self.assertEqual(current.session_name, result.deleted.session_name)
+            self.assertNotEqual(current.session_name, result.current.session_name)
+
+    async def test_restart_after_core_removal_does_not_replay_predelete_cleanup(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            context, _session_store = build_test_runtime(workspace)
+            cleaned: list[str] = []
+            service = GatewaySessionService(
+                SessionLifecycleService(
+                    context.session_store,
+                    context.agent_session_store,
+                    coordinator=context.coordinator,
+                ),
+                route_session_store=RouteSessionStore(
+                    workspace / "route_sessions.json",
+                ),
+                delivery_store=DeliveryStore(workspace / "delivery.json"),
+                session_cleanup=cleaned.append,
+            )
+            created = await service.create_session("core-removed-before-mark")
+            try:
+                service._deletion_journal.begin(created.name)
+                await service._session_service.purge_session(created.name)
+                await service.reconcile_pending_deletions()
+                recreated = await service.create_session(created.name)
+            finally:
+                await context.coordinator.close()
+
+            self.assertEqual([], cleaned)
+            self.assertEqual(created.name, recreated.name)
+
+    async def test_failed_startup_reconciliation_keeps_session_tombstoned(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            context, _session_store = build_test_runtime(workspace)
+
+            async def fail_cleanup(_session_name: str) -> None:
+                raise OSError("memory cleanup unavailable")
+
+            service = GatewaySessionService(
+                SessionLifecycleService(
+                    context.session_store,
+                    context.agent_session_store,
+                    coordinator=context.coordinator,
+                ),
+                route_session_store=RouteSessionStore(
+                    workspace / "route_sessions.json",
+                ),
+                session_cleanup=fail_cleanup,
+            )
+            created = await service.create_session("startup-reconciliation-pending")
+            try:
+                service._deletion_journal.begin(created.name)
+                await service.reconcile_pending_deletions()
+                with self.assertRaises(SessionDeletionPendingError):
+                    await service.load_session(created.name)
+            finally:
+                await context.coordinator.close()
+
+    async def test_pending_deletion_is_hidden_and_not_selected_as_current(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            context, session_store = build_test_runtime(workspace)
+            service = self._service(context, workspace)
+            pending = await service.create_session("pending-current")
+            service._deletion_journal.begin(pending.name)
+            session_store.compare_and_set_current_session(pending.name, None)
+            try:
+                visible = await service.list_sessions()
+                current = await service.load_current_session()
+            finally:
+                await context.coordinator.close()
+
+            self.assertEqual([], visible)
+            self.assertNotEqual(pending.name, current.name)
+            self.assertEqual(current.name, session_store.get_current_session_name())
+            self.assertTrue(session_store.has_session(pending.name))
+            self.assertIsNotNone(service._deletion_journal.get(pending.name))
+
+    async def test_unnamed_session_keeps_readable_time_based_name(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            context, _session_store = build_test_runtime(workspace)
+            service = self._service(context, workspace)
+            try:
+                created = await service.create_session()
+            finally:
+                await context.coordinator.close()
+
+            self.assertRegex(
+                created.name,
+                r"^session-\d{8}-\d{6}-[0-9a-f]{8}$",
+            )
+
+    async def test_load_or_create_cannot_recreate_while_delete_is_pending(self) -> None:
+        class BlockingLifecycleService(SessionLifecycleService):
+            def __init__(self, *args, target_name: str, **kwargs) -> None:
+                super().__init__(*args, **kwargs)
+                self.target_name = target_name
+                self.entered = asyncio.Event()
+                self.release = asyncio.Event()
+
+            async def load_or_create_session(self, name: str):
+                if name == self.target_name:
+                    self.entered.set()
+                    await self.release.wait()
+                return await super().load_or_create_session(name)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            context, session_store = build_test_runtime(workspace)
+            target_name = "locked-load-or-create"
+            session_store.create_session(target_name)
+
+            async def fail_finalizer(_session_name: str) -> None:
+                raise OSError("finalizer failed")
+
+            core = BlockingLifecycleService(
+                context.session_store,
+                context.agent_session_store,
+                coordinator=context.coordinator,
+                target_name=target_name,
+            )
+            service = GatewaySessionService(
+                core,
+                route_session_store=RouteSessionStore(
+                    workspace / "route_sessions.json",
+                ),
+                session_finalizer=fail_finalizer,
+            )
+            operation = asyncio.create_task(
+                service.load_or_create_session(target_name),
+            )
+            await core.entered.wait()
+            deletion = asyncio.create_task(service.delete_session(target_name))
+            try:
+                await asyncio.sleep(0.02)
+                self.assertFalse(deletion.done())
+                core.release.set()
+                loaded, delete_error = await asyncio.gather(
+                    operation,
+                    deletion,
+                    return_exceptions=True,
+                )
+                self.assertEqual(target_name, loaded.name)
+                self.assertIsInstance(delete_error, OSError)
+                self.assertFalse(session_store.has_session(target_name))
+                self.assertIsNotNone(service._deletion_journal.get(target_name))
+                with self.assertRaises(SessionDeletionPendingError):
+                    await service.load_or_create_session(target_name)
+            finally:
+                await context.coordinator.close()
+
+    async def test_create_cannot_recreate_while_delete_is_pending(self) -> None:
+        class BlockingLifecycleService(SessionLifecycleService):
+            def __init__(self, *args, target_name: str, **kwargs) -> None:
+                super().__init__(*args, **kwargs)
+                self.target_name = target_name
+                self.entered = asyncio.Event()
+                self.release = asyncio.Event()
+
+            async def create_session(self, name: str | None = None):
+                if name == self.target_name:
+                    self.entered.set()
+                    await self.release.wait()
+                return await super().create_session(name)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            context, session_store = build_test_runtime(workspace)
+            target_name = "locked-create"
+            session_store.create_session(target_name)
+
+            async def fail_finalizer(_session_name: str) -> None:
+                raise OSError("finalizer failed")
+
+            core = BlockingLifecycleService(
+                context.session_store,
+                context.agent_session_store,
+                coordinator=context.coordinator,
+                target_name=target_name,
+            )
+            service = GatewaySessionService(
+                core,
+                route_session_store=RouteSessionStore(
+                    workspace / "route_sessions.json",
+                ),
+                session_finalizer=fail_finalizer,
+            )
+            operation = asyncio.create_task(service.create_session(target_name))
+            await core.entered.wait()
+            deletion = asyncio.create_task(service.delete_session(target_name))
+            try:
+                await asyncio.sleep(0.02)
+                self.assertFalse(deletion.done())
+                core.release.set()
+                create_error, delete_error = await asyncio.gather(
+                    operation,
+                    deletion,
+                    return_exceptions=True,
+                )
+                self.assertIsInstance(create_error, ValueError)
+                self.assertIsInstance(delete_error, OSError)
+                self.assertFalse(session_store.has_session(target_name))
+                self.assertIsNotNone(service._deletion_journal.get(target_name))
+                with self.assertRaises(SessionDeletionPendingError):
+                    await service.create_session(target_name)
+            finally:
+                await context.coordinator.close()
+
+    async def test_unnamed_create_skips_a_tombstoned_generated_candidate(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            context, _session_store = build_test_runtime(workspace)
+            service = self._service(context, workspace)
+            blocked_name = "session-replacement-" + "a" * 32
+            expected_name = "session-replacement-" + "b" * 32
+            service._deletion_journal.begin(blocked_name)
+            try:
+                with patch(
+                    "echobot.gateway.session_service.GatewaySessionService._replacement_session_name",
+                    side_effect=(
+                        blocked_name,
+                        expected_name,
+                    ),
+                ):
+                    created = await service.create_session()
+            finally:
+                await context.coordinator.close()
+
+            self.assertEqual(expected_name, created.name)
+            self.assertNotEqual(blocked_name, created.name)
+
+    async def test_default_replacement_skips_a_tombstoned_candidate(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            context, session_store = build_test_runtime(workspace)
+            session_store.create_session("default")
+            service = self._service(context, workspace)
+            blocked_name = "session-replacement-" + "c" * 32
+            expected_name = "session-replacement-" + "d" * 32
+            service._deletion_journal.begin(blocked_name)
+            try:
+                with patch(
+                    "echobot.gateway.session_service.GatewaySessionService._replacement_session_name",
+                    side_effect=(
+                        blocked_name,
+                        expected_name,
+                    ),
+                ):
+                    self.assertTrue(await service.delete_session("default"))
+            finally:
+                await context.coordinator.close()
+
+            self.assertFalse(session_store.has_session("default"))
+            self.assertFalse(session_store.has_session(blocked_name))
+            self.assertTrue(session_store.has_session(expected_name))
+
+    async def test_corrupt_journal_fails_closed_at_service_construction(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            context, _session_store = build_test_runtime(workspace)
+            route_store = RouteSessionStore(workspace / "route_sessions.json")
+            route_store.path.with_name("session_deletions.json").write_text(
+                "not-json",
+                encoding="utf-8",
+            )
+            try:
+                with self.assertRaisesRegex(
+                    SessionDeletionJournalError,
+                    "journal is invalid",
+                ):
+                    self._service(context, workspace, route_store=route_store)
+            finally:
+                await context.coordinator.close()
+
+    async def test_out_of_order_journal_stages_fail_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir)
+            context, _session_store = build_test_runtime(workspace)
+            route_store = RouteSessionStore(workspace / "route_sessions.json")
+            route_store.path.with_name("session_deletions.json").write_text(
+                json.dumps(
+                    {
+                        "version": 1,
+                        "deletions": {
+                            "out-of-order": {
+                                "session_name": "out-of-order",
+                                "core_deleted": True,
+                                "runtime_finalized": False,
+                                "routes_cleaned": False,
+                                "delivery_cleaned": True,
+                            },
+                        },
+                    },
+                ),
+                encoding="utf-8",
+            )
+            try:
+                with self.assertRaisesRegex(
+                    SessionDeletionJournalError,
+                    "journal is invalid",
+                ):
+                    self._service(context, workspace, route_store=route_store)
+            finally:
+                await context.coordinator.close()

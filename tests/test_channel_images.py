@@ -11,6 +11,7 @@ from PIL import Image
 
 from echobot.attachments import AttachmentStore
 from echobot.channels import ChannelAddress, OutboundMessage
+from echobot.channels.base import _platform_user_id
 from echobot.channels.platforms.qq import (
     QQChannel,
     _download_file_as_attachment,
@@ -41,11 +42,21 @@ class _FakeUrlResponse:
 
 
 class ChannelImageNormalizationTests(unittest.IsolatedAsyncioTestCase):
+    def test_equal_external_ids_are_isolated_by_platform_namespace(self) -> None:
+        telegram_user = _platform_user_id("telegram", "123")
+        discord_user = _platform_user_id("discord", "123")
+        qq_user = _platform_user_id("qq", "123")
+
+        self.assertEqual("telegram:123", telegram_user)
+        self.assertEqual("discord:123", discord_user)
+        self.assertEqual("qq:123", qq_user)
+        self.assertEqual(3, len({telegram_user, discord_user, qq_user}))
+
     def test_qq_image_download_is_normalized_to_jpeg(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             attachment_store = AttachmentStore(Path(temp_dir) / "attachments")
             with patch(
-                "echobot.channels.platforms.qq.request.urlopen",
+                "echobot.channels.platforms.qq.open_http_url",
                 return_value=_FakeUrlResponse(make_png_bytes()),
             ):
                 image_payload = _download_image_as_attachment(
@@ -90,7 +101,7 @@ class ChannelImageNormalizationTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             attachment_store = AttachmentStore(Path(temp_dir) / "attachments")
             with patch(
-                "echobot.channels.platforms.qq.request.urlopen",
+                "echobot.channels.platforms.qq.open_http_url",
                 return_value=_FakeUrlResponse(b"hello from qq file"),
             ):
                 file_payload = _download_file_as_attachment(

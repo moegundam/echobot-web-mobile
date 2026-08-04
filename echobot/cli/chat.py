@@ -9,8 +9,12 @@ from ..agent import AgentCore, AgentRunResult
 from ..commands.bindings import CliCommandContext, dispatch_cli_command
 from ..memory import ReMeLightSupport
 from ..models import LLMMessage
-from ..orchestration import ConversationCoordinator
-from ..runtime.bootstrap import RuntimeOptions, build_runtime_context
+from ..orchestration import ConversationCoordinator, ConversationTurnRuntime
+from ..runtime.bootstrap import (
+    RuntimeOptions,
+    build_runtime_context,
+    close_session_repositories,
+)
 from ..runtime.scheduled_tasks import (
     build_cron_job_executor as build_shared_cron_job_executor,
     build_heartbeat_executor as build_shared_heartbeat_executor,
@@ -18,6 +22,7 @@ from ..runtime.scheduled_tasks import (
 from ..runtime.session_runner import SessionAgentRunner
 from ..runtime.session_service import SessionService
 from ..runtime.sessions import ChatSession, SessionStore
+from ..scheduling.heartbeat import HeartbeatRuntimeContext
 from ..runtime.turns import run_agent_turn
 from ..skill_support import SkillRegistry
 from ..tools import ToolRegistry
@@ -30,6 +35,18 @@ from .session_commands import (
 
 EXIT_COMMANDS = {"exit", "quit", "/exit", "/quit"}
 CLEAR_COMMANDS = {"clear", "/clear"}
+
+
+class CliRuntimeCleanupError(RuntimeError):
+    """Reports CLI shutdown failures after every resource was attempted."""
+
+    def __init__(self, failures: list[tuple[str, Exception]]) -> None:
+        self.failures = tuple(failures)
+        details = "; ".join(
+            f"{name}: {type(error).__name__}: {error}"
+            for name, error in failures
+        )
+        super().__init__(f"CLI runtime cleanup failed: {details}")
 
 
 def configure_parser(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
@@ -183,6 +200,9 @@ async def _main_async(args: argparse.Namespace) -> None:
             "heartbeat",
             "Periodic check-in",
         )
+        context.heartbeat_service.runtime_resolver = (
+            _build_cli_heartbeat_runtime_resolver(context, command_context)
+        )
 
     print_help(
         tool_registry=tool_registry,
@@ -198,6 +218,7 @@ async def _main_async(args: argparse.Namespace) -> None:
         context.cron_service.on_job = _build_cron_job_executor(
             context.session_runner,
             coordinator,
+            context,
         )
         await context.cron_service.start()
         if context.heartbeat_service is not None:
@@ -246,6 +267,8 @@ async def _main_async(args: argparse.Namespace) -> None:
                 execution = await coordinator.handle_user_turn_stream(
                     command_context.session_name,
                     prompt,
+                    actor_user_id="local",
+                    actor_role="admin",
                     on_chunk=on_chunk,
                     completion_callback=_build_async_cli_notifier(
                         command_context.session_name
@@ -275,16 +298,38 @@ async def _main_async(args: argparse.Namespace) -> None:
                 print(f"Assistant> {content}")
             print()
     finally:
-        await context.cron_service.stop()
-        if context.heartbeat_service is not None:
-            await context.heartbeat_service.stop()
-        await coordinator.close()
-        if context.memory_support is not None:
-            await context.memory_support.close()
+        await cleanup_cli_runtime_resources(context, coordinator)
 
 
 def run(args: argparse.Namespace) -> None:
     asyncio.run(_main_async(args))
+
+
+async def cleanup_cli_runtime_resources(context, coordinator) -> None:
+    failures: list[tuple[str, Exception]] = []
+
+    async def attempt(name: str, cleanup) -> None:
+        try:
+            await cleanup()
+        except Exception as exc:
+            failures.append((name, exc))
+
+    await attempt("cron", context.cron_service.stop)
+    if context.heartbeat_service is not None:
+        await attempt("heartbeat", context.heartbeat_service.stop)
+    await attempt("coordinator", coordinator.close)
+    if context.memory_support is not None:
+        await attempt("memory", context.memory_support.close)
+    try:
+        close_session_repositories(
+            context.session_store,
+            context.agent_session_store,
+        )
+    except Exception as exc:
+        failures.append(("session repositories", exc))
+
+    if failures:
+        raise CliRuntimeCleanupError(failures)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -295,11 +340,14 @@ def main(argv: list[str] | None = None) -> None:
 def _build_cron_job_executor(
     session_runner: SessionAgentRunner,
     coordinator: ConversationCoordinator,
+    context,
 ):
     return build_shared_cron_job_executor(
         session_runner,
         coordinator,
         _notify_cli_schedule,
+        turn_runtime_resolver=_build_cli_turn_runtime_resolver(context),
+        owner_user_id=context.owner_user_id,
     )
 
 
@@ -307,11 +355,48 @@ def _build_heartbeat_executor(session_runner: SessionAgentRunner):
     return build_shared_heartbeat_executor(session_runner)
 
 
+def _build_cli_turn_runtime_resolver(context):
+    async def resolve(_session_name: str) -> ConversationTurnRuntime:
+        return _cli_turn_runtime(context)
+
+    return resolve
+
+
+def _build_cli_heartbeat_runtime_resolver(context, command_context):
+    async def resolve() -> HeartbeatRuntimeContext:
+        return HeartbeatRuntimeContext(
+            session_name=command_context.session_name,
+            turn_runtime=_cli_turn_runtime(context),
+        )
+
+    return resolve
+
+
+def _cli_turn_runtime(context) -> ConversationTurnRuntime:
+    provider = context.agent.provider
+    return ConversationTurnRuntime(
+        agent_provider=provider,
+        decision_provider=(
+            context.decision_provider
+            if context.dedicated_decision_provider
+            else provider
+        ),
+        roleplay_provider=(
+            context.roleplay_provider
+            if context.dedicated_roleplay_provider
+            else provider
+        ),
+        temperature=context.default_temperature,
+        max_tokens=context.default_max_tokens,
+    )
+
+
 async def _notify_cli_schedule(
     _session_name: str,
     kind: str,
     title: str,
     content: str,
+    _policy,
 ) -> None:
     await _build_schedule_notifier(kind, title)(content)
 

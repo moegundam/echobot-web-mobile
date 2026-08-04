@@ -4,7 +4,14 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from ..scheduling.cron import CronPayload, CronSchedule, CronService, summarize_job
+from ..session_policy import SessionExecutionPolicy
 from .base import BaseTool, ToolOutput
+from .policy import (
+    ToolDescriptor,
+    ToolPermission,
+    ToolRisk,
+    current_tool_execution_context,
+)
 
 
 class CronTool(BaseTool):
@@ -73,6 +80,12 @@ class CronTool(BaseTool):
         "required": ["action"],
         "additionalProperties": False,
     }
+    tool_descriptor = ToolDescriptor(
+        name=name,
+        risk=ToolRisk.WRITE,
+        permissions=frozenset({ToolPermission.MANAGE_SCHEDULES}),
+        source="builtin",
+    )
 
     def __init__(
         self,
@@ -110,6 +123,17 @@ class CronTool(BaseTool):
         task_type = str(arguments.get("task_type", "agent")).strip().lower() or "agent"
         name = str(arguments.get("name", "")).strip() or _default_job_name(content)
         session_name = str(arguments.get("session_name", "")).strip() or self._session_name
+        execution_context = current_tool_execution_context()
+        if (
+            execution_context is not None
+            and session_name != execution_context.session_name
+        ):
+            raise ValueError("Cron jobs cannot target a different Session")
+        session_policy = SessionExecutionPolicy(
+            privacy_mode=bool(
+                execution_context and execution_context.privacy_mode
+            ),
+        )
         delete_after_run = schedule.kind == "at"
         job = await self._cron_service.add_job(
             name=name,
@@ -120,6 +144,7 @@ class CronTool(BaseTool):
                 session_name=session_name,
             ),
             delete_after_run=delete_after_run,
+            policy=session_policy,
         )
         return {
             "created": True,

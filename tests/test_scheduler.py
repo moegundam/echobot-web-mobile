@@ -22,6 +22,7 @@ from echobot.scheduling.cron import (
 from echobot.scheduling.heartbeat import HeartbeatService
 from echobot.cli.chat import _build_schedule_notifier
 from echobot.providers.base import LLMProvider
+from echobot.session_policy import SessionExecutionPolicy
 from echobot.tools.cron import CronTool
 
 
@@ -58,6 +59,7 @@ class CronServiceTests(unittest.IsolatedAsyncioTestCase):
                 name="demo",
                 schedule=CronSchedule(kind="every", every_seconds=60),
                 payload=CronPayload(content="hello", session_name="demo"),
+                policy=SessionExecutionPolicy(),
             )
 
             self.assertTrue(store_path.exists())
@@ -88,6 +90,7 @@ class CronServiceTests(unittest.IsolatedAsyncioTestCase):
                     ).isoformat(timespec="seconds"),
                 ),
                 payload=CronPayload(content="hello", session_name="demo"),
+                policy=SessionExecutionPolicy(),
                 delete_after_run=True,
             )
             await service.start()
@@ -271,6 +274,38 @@ class FakeHeartbeatProvider(LLMProvider):
 
 
 class HeartbeatServiceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_runtime_resolver_without_session_skips_provider(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            heartbeat_file = Path(temp_dir) / "HEARTBEAT.md"
+            heartbeat_file.write_text("- [ ] Check todos\n", encoding="utf-8")
+            provider = FakeHeartbeatProvider(
+                LLMResponse(
+                    message=LLMMessage(role="assistant", content=""),
+                    model="fake",
+                )
+            )
+            executed: list[str] = []
+
+            async def no_session_runtime():
+                return None
+
+            async def on_execute(tasks: str) -> str:
+                executed.append(tasks)
+                return "done"
+
+            service = HeartbeatService(
+                heartbeat_file=heartbeat_file,
+                provider=provider,
+                runtime_resolver=no_session_runtime,
+                on_execute=on_execute,
+            )
+
+            result = await service.trigger_now()
+
+            self.assertIsNone(result)
+            self.assertEqual(0, provider.calls)
+            self.assertEqual([], executed)
+
     async def test_trigger_now_skips_template_only_file(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             heartbeat_file = Path(temp_dir) / "HEARTBEAT.md"

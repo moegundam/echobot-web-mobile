@@ -21,6 +21,9 @@ DEFAULT_KOKORO_URL = (
     "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/"
     "kokoro-multi-lang-v1_1.tar.bz2"
 )
+DEFAULT_KOKORO_SHA256 = (
+    "a3f4c73d043860e3fd2e5b06f36795eb81de0fc8e8de6df703245edddd87dbad"
+)
 
 
 @dataclass(slots=True, frozen=True)
@@ -36,6 +39,7 @@ class KokoroModelPaths:
 @dataclass(slots=True, frozen=True)
 class KokoroDownloadSettings:
     model_url: str
+    expected_sha256: str
     timeout_seconds: float
     allow_private_download: bool
 
@@ -51,6 +55,7 @@ class KokoroModelManager:
         *,
         model_root_dir: Path | None = None,
         model_url: str = DEFAULT_KOKORO_URL,
+        model_sha256: str = DEFAULT_KOKORO_SHA256,
         timeout_seconds: float = 600.0,
         allow_private_download: bool = False,
     ) -> None:
@@ -67,6 +72,7 @@ class KokoroModelManager:
         )
         self._settings = KokoroDownloadSettings(
             model_url=model_url,
+            expected_sha256=model_sha256,
             timeout_seconds=timeout_seconds,
             allow_private_download=allow_private_download,
         )
@@ -127,7 +133,7 @@ class KokoroModelManager:
             extract_dir = temp_root / "extract"
             extract_dir.mkdir(parents=True, exist_ok=True)
 
-            download_file(
+            artifact = download_file(
                 self._settings.model_url,
                 archive_path,
                 timeout_seconds=self._settings.timeout_seconds,
@@ -135,6 +141,7 @@ class KokoroModelManager:
                 stop_event=stop_event,
                 cancelled_error_factory=self._cancelled_error,
                 progress_label="Kokoro TTS model",
+                expected_sha256=self._settings.expected_sha256,
             )
             self._ensure_not_cancelled(stop_event)
             with tarfile.open(archive_path, "r:*") as archive:
@@ -167,7 +174,7 @@ class KokoroModelManager:
             write_download_metadata(
                 temp_install_dir / "metadata.json",
                 name="kokoro-multi-lang-v1_1",
-                source_url=self._settings.model_url,
+                artifact=artifact,
             )
             self._ensure_not_cancelled(stop_event)
             replace_directory(temp_install_dir, self._paths.root_dir)

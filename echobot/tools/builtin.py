@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from ..attachments import AttachmentStore
 from ..scheduling.cron import CronService
+from .approvals import ApprovalRequestStore
 from .base import BaseTool, ToolOutput, ToolRegistry
 from .cron import CronTool
 from .filesystem import (
@@ -20,6 +22,12 @@ from .git import GitDiffTool, GitStatusTool
 from .memory import MemorySearchTool
 from .media import SendFileToUserTool, SendImageToUserTool, ViewImageTool
 from .planning import RequestUserInputTool, UpdatePlanTool
+from .policy import (
+    ToolDescriptor,
+    ToolExecutionContext,
+    ToolPolicy,
+    ToolRisk,
+)
 from .shell import CommandExecutionTool, _decode_command_output, locale
 from .web import WebRequestTool
 
@@ -32,6 +40,11 @@ class CurrentTimeTool(BaseTool):
         "properties": {},
         "additionalProperties": False,
     }
+    tool_descriptor = ToolDescriptor(
+        name=name,
+        risk=ToolRisk.READ,
+        source="builtin",
+    )
 
     async def run(self, arguments: dict[str, Any]) -> ToolOutput:
         del arguments
@@ -54,6 +67,10 @@ def create_basic_tool_registry(
     allow_cron_mutations: bool = True,
     allow_private_network: bool = False,
     shell_safety_mode: str = "danger-full-access",
+    policy: ToolPolicy | None = None,
+    execution_context: ToolExecutionContext | None = None,
+    approval_store: ApprovalRequestStore | None = None,
+    additional_tools: Sequence[BaseTool] = (),
 ) -> ToolRegistry:
     tools: list[BaseTool] = [
         CurrentTimeTool(),
@@ -89,8 +106,14 @@ def create_basic_tool_registry(
                 allow_mutations=allow_cron_mutations,
             )
         )
+    tools.extend(additional_tools)
 
-    return ToolRegistry(tools)
+    return ToolRegistry(
+        tools,
+        policy=policy,
+        execution_context=execution_context,
+        approval_store=approval_store,
+    )
 
 
 __all__ = [

@@ -2,17 +2,20 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from ...channels import (
     ChannelManager,
     ChannelsConfig,
     MessageBus,
+    OutboundMessage,
     load_channels_config,
 )
 
 
 logger = logging.getLogger(__name__)
+OutboundGuard = Callable[[OutboundMessage], Awaitable[bool]]
 
 
 class ChannelRuntimeManager:
@@ -24,10 +27,12 @@ class ChannelRuntimeManager:
         config_path: Path,
         bus: MessageBus,
         attachment_store: Any,
+        outbound_guard: OutboundGuard | None = None,
     ) -> None:
         self.config_path = config_path
         self.bus = bus
         self.attachment_store = attachment_store
+        self.outbound_guard = outbound_guard
         self.channels_config: ChannelsConfig | None = None
         self.channel_manager: ChannelManager | None = None
 
@@ -37,6 +42,7 @@ class ChannelRuntimeManager:
             self.channels_config,
             self.bus,
             attachment_store=self.attachment_store,
+            outbound_guard=self.outbound_guard,
         )
         await self.channel_manager.start_all()
 
@@ -51,6 +57,7 @@ class ChannelRuntimeManager:
             next_config,
             self.bus,
             attachment_store=self.attachment_store,
+            outbound_guard=self.outbound_guard,
         )
         previous_manager = self.channel_manager
         if previous_manager is not None:

@@ -9,14 +9,18 @@ from ..schemas import (
     RoleSummaryModel,
     UpdateRoleRequest,
 )
-from ..state import get_app_runtime, require_admin_user
+from ..services.character_profile_application import CharacterProfileApplicationService
+from ..state import get_app_runtime, require_admin_user, require_operator_user
 
 
 router = APIRouter(tags=["roles"])
 
 
 @router.get("/roles", response_model=list[RoleSummaryModel])
-async def list_roles(runtime=Depends(get_app_runtime)) -> list[RoleSummaryModel]:
+async def list_roles(
+    runtime=Depends(get_app_runtime),
+    _operator_user: str = Depends(require_operator_user),
+) -> list[RoleSummaryModel]:
     return [
         _summary_model_from_role_card(card)
         for card in await runtime.role_service.list_roles()
@@ -27,6 +31,7 @@ async def list_roles(runtime=Depends(get_app_runtime)) -> list[RoleSummaryModel]
 async def get_role(
     role_name: str,
     runtime=Depends(get_app_runtime),
+    _operator_user: str = Depends(require_operator_user),
 ) -> RoleDetailModel:
     try:
         card = await runtime.role_service.get_role(role_name)
@@ -42,10 +47,10 @@ async def create_role(
     _admin_user: str = Depends(require_admin_user),
 ) -> RoleDetailModel:
     try:
-        card = await runtime.role_service.create_role(
-            request.name,
-            request.prompt,
+        state = await CharacterProfileApplicationService(runtime).create(
+            {"name": request.name, "prompt": request.prompt},
         )
+        card = state.card
     except ValueError as exc:
         raise _role_http_exception(exc) from exc
     return _detail_model_from_role_card(card)
@@ -59,10 +64,11 @@ async def update_role(
     _admin_user: str = Depends(require_admin_user),
 ) -> RoleDetailModel:
     try:
-        card = await runtime.role_service.update_role(
+        state = await CharacterProfileApplicationService(runtime).update(
             role_name,
-            request.prompt,
+            {"prompt": request.prompt},
         )
+        card = state.card
     except ValueError as exc:
         raise _role_http_exception(exc) from exc
     return _detail_model_from_role_card(card)
@@ -75,7 +81,7 @@ async def delete_role(
     _admin_user: str = Depends(require_admin_user),
 ) -> dict[str, object]:
     try:
-        deleted_name = await runtime.role_service.delete_role(role_name)
+        deleted_name = await CharacterProfileApplicationService(runtime).delete(role_name)
     except ValueError as exc:
         raise _role_http_exception(exc) from exc
     return {

@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
+from ...session_policy import SessionExecutionPolicy
+
 
 @dataclass(slots=True)
 class CronSchedule:
@@ -77,6 +79,19 @@ class CronJob:
     created_at: str = ""
     updated_at: str = ""
     delete_after_run: bool = False
+    policy_snapshot: dict[str, Any] | None = field(
+        default_factory=lambda: SessionExecutionPolicy().to_snapshot(),
+    )
+
+    def effective_policy(
+        self,
+        current_policy: SessionExecutionPolicy,
+    ) -> SessionExecutionPolicy:
+        saved_policy = SessionExecutionPolicy.from_snapshot(
+            self.policy_snapshot,
+            fail_closed=True,
+        )
+        return saved_policy.strictest(current_policy)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -89,6 +104,7 @@ class CronJob:
             "created_at": self.created_at,
             "updated_at": self.updated_at,
             "delete_after_run": self.delete_after_run,
+            "policy_snapshot": self.policy_snapshot,
         }
 
     @classmethod
@@ -103,6 +119,11 @@ class CronJob:
             created_at=str(data.get("created_at", "")),
             updated_at=str(data.get("updated_at", "")),
             delete_after_run=bool(data.get("delete_after_run", False)),
+            policy_snapshot=(
+                dict(data["policy_snapshot"])
+                if isinstance(data.get("policy_snapshot"), dict)
+                else None
+            ),
         )
 
 

@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import io
+import json
 import os
 import platform
 import tempfile
 import unittest
 from pathlib import Path
+from urllib import error
 from unittest.mock import patch
 
 from echobot.agent import AgentCore, AgentRunResult
@@ -16,6 +19,7 @@ from echobot.memory import (
     MemoryPreparationResult,
     ReMeLightSettings,
     ReMeLightSupport,
+    current_memory_scope,
     _configure_reme_internal_console_output,
     _agentscope_messages_to_llm,
     _llm_messages_to_agentscope,
@@ -30,7 +34,14 @@ from echobot.runtime.session_runner import SessionAgentRunner
 from echobot.runtime.sessions import SessionStore
 from echobot.runtime.turns import run_agent_turn
 from echobot.skill_support import SkillRegistry
-from echobot.tools import BaseTool, ToolExecutionOutput, ToolRegistry
+from echobot.tools import (
+    ApprovalRequest,
+    BaseTool,
+    ToolExecutionContext,
+    ToolExecutionOutput,
+    ToolRegistry,
+)
+from echobot.tools.approvals import tool_arguments_sha256
 
 
 class FakeProvider(LLMProvider):
@@ -53,6 +64,32 @@ class FakeProvider(LLMProvider):
             message=LLMMessage(role="assistant", content="ok"),
             model="fake-model",
         )
+
+
+class OpenAICompatibleProviderSecurityTests(unittest.TestCase):
+    def test_http_error_body_is_not_reflected_in_runtime_error(self) -> None:
+        provider = OpenAICompatibleProvider(
+            OpenAICompatibleSettings(
+                api_key="provider-key",
+                model="test-model",
+            ),
+        )
+        upstream_error = error.HTTPError(
+            "https://provider.example/v1/chat/completions",
+            500,
+            "Internal Server Error",
+            {},
+            io.BytesIO(b'{"error":"sentinel-upstream-secret"}'),
+        )
+
+        with patch(
+            "echobot.providers.openai_compatible.open_http_url",
+            side_effect=upstream_error,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "status=500") as raised:
+                provider._post_json({"messages": []})
+
+        self.assertNotIn("sentinel-upstream-secret", str(raised.exception))
 
 
 class FakeMemorySupport:
@@ -80,6 +117,21 @@ class FakeMemorySupport:
 
     def build_summary_message(self, compressed_summary: str) -> str:
         return f"summary::{compressed_summary}" if compressed_summary else ""
+
+
+class ScopeRecordingMemorySupport(FakeMemorySupport):
+    owner_user_id = "local"
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.scopes = []
+
+    async def compact_history(self, *args, **kwargs) -> MemoryPreparationResult:
+        self.scopes.append(current_memory_scope())
+        return MemoryPreparationResult(
+            messages=list(args[0]),
+            compressed_summary=kwargs["compressed_summary"],
+        )
 
 
 class FakeReMeLight:
@@ -225,6 +277,50 @@ class FakeToolProvider(LLMProvider):
         return LLMResponse(
             message=LLMMessage(role="assistant", content="done"),
             model="fake-model",
+            finish_reason="stop",
+        )
+
+
+class PausingToolProvider(LLMProvider):
+    def __init__(self) -> None:
+        self.calls = 0
+        self.first_call_started = asyncio.Event()
+        self.release_first_call = asyncio.Event()
+
+    async def generate(
+        self,
+        messages,
+        *,
+        tools=None,
+        tool_choice=None,
+        temperature=None,
+        max_tokens=None,
+    ) -> LLMResponse:
+        del messages, tools, tool_choice, temperature, max_tokens
+        self.calls += 1
+        if self.calls == 1:
+            self.first_call_started.set()
+            await self.release_first_call.wait()
+            tool_calls = [
+                ToolCall(
+                    id="call_snapshot",
+                    name="echo_tool",
+                    arguments='{"text":"snapshot"}',
+                )
+            ]
+            return LLMResponse(
+                message=LLMMessage(
+                    role="assistant",
+                    content="",
+                    tool_calls=tool_calls,
+                ),
+                model="snapshot-model",
+                finish_reason="tool_calls",
+                tool_calls=tool_calls,
+            )
+        return LLMResponse(
+            message=LLMMessage(role="assistant", content="snapshot-complete"),
+            model="snapshot-model",
             finish_reason="stop",
         )
 
@@ -464,7 +560,7 @@ class AgentCoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(3, len(result.history))
         self.assertEqual(4, len(provider.last_messages))
         self.assertEqual("system", provider.last_messages[0].role)
-        self.assertEqual("system", provider.last_messages[1].role)
+        self.assertEqual("user", provider.last_messages[1].role)
         self.assertEqual("summary::summary-1", provider.last_messages[1].content)
         self.assertEqual("assistant", provider.last_messages[2].role)
         self.assertEqual("user", provider.last_messages[3].role)
@@ -532,6 +628,46 @@ class AgentCoreTests(unittest.IsolatedAsyncioTestCase):
             [message.role for message in second_call],
         )
         self.assertEqual("handoff", second_call[0].content)
+
+    async def test_continue_with_tools_resumes_without_adding_a_user_turn(self) -> None:
+        provider = FakeProvider()
+        agent = AgentCore(provider)
+        pending_call = ToolCall(
+            id="call_resume",
+            name="echo_tool",
+            arguments='{"text":"approved"}',
+        )
+        tool_result = LLMMessage(
+            role="tool",
+            content='{"echo":"approved"}',
+            tool_call_id=pending_call.id,
+        )
+        history = [
+            LLMMessage(role="user", content="continue the task"),
+            LLMMessage(
+                role="assistant",
+                content="",
+                tool_calls=[pending_call],
+            ),
+            tool_result,
+        ]
+
+        result = await agent.continue_with_tools(
+            history=history,
+            continued_messages=[tool_result],
+            tool_registry=ToolRegistry([EchoTool()]),
+            start_step=2,
+        )
+
+        self.assertEqual("ok", result.response.message.content)
+        self.assertEqual(
+            ["user", "assistant", "tool"],
+            [message.role for message in provider.last_messages],
+        )
+        self.assertEqual(
+            ["tool", "assistant"],
+            [message.role for message in result.new_messages],
+        )
 
     async def test_ask_with_tools_promotes_tool_images_into_next_user_message(self) -> None:
         provider = FakeImageToolProvider()
@@ -637,6 +773,89 @@ class RunAgentTurnTests(unittest.IsolatedAsyncioTestCase):
 
 
 class SessionAgentRunnerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_runner_executes_original_approved_tool_then_continues(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            session_store = SessionStore(Path(temp_dir) / "sessions")
+            session = session_store.load_or_create_session("demo")
+            pending_call = ToolCall(
+                id="call_resume",
+                name="echo_tool",
+                arguments='{"text":"approved"}',
+            )
+            session.history = [
+                LLMMessage(role="user", content="continue"),
+                LLMMessage(
+                    role="assistant",
+                    content="",
+                    tool_calls=[pending_call],
+                ),
+                LLMMessage(
+                    role="tool",
+                    content=(
+                        '{"status":"approval_required",'
+                        '"approval_id":"approval-1",'
+                        '"tool_name":"echo_tool"}'
+                    ),
+                    tool_call_id=pending_call.id,
+                ),
+                LLMMessage(role="assistant", content="waiting"),
+            ]
+            session_store.save_session(session)
+            provider = FakeProvider()
+            memory_support = ScopeRecordingMemorySupport()
+            runner = SessionAgentRunner(
+                AgentCore(provider, memory_support=memory_support),
+                session_store,
+                tool_registry_factory=lambda *_args: ToolRegistry([EchoTool()]),
+            )
+            approval = ApprovalRequest(
+                approval_id="approval-1",
+                user_id="local",
+                session_name="demo",
+                run_id="job-1",
+                step_id="1",
+                tool_call_id=pending_call.id,
+                tool_name=pending_call.name,
+                arguments_sha256=tool_arguments_sha256({"text": "approved"}),
+                status="approved",
+                created_at="2026-08-03T00:00:00+00:00",
+                updated_at="2026-08-03T00:00:00+00:00",
+                approved_by="local",
+                required_actor_role="operator",
+                expires_at="2026-08-03T01:00:00+00:00",
+            )
+            context = ToolExecutionContext(
+                user_id="local",
+                access_role="admin",
+                session_name="demo",
+                run_id="job-1",
+            )
+
+            dispatch = await runner.execute_approved_tool(
+                "demo",
+                approval=approval,
+                execution_context=context,
+            )
+            result = await runner.continue_after_approved_tool(
+                "demo",
+                approval=approval,
+                execution_context=context,
+                dispatch=dispatch,
+            )
+
+            self.assertEqual("ok", result.agent_result.response.message.content)
+            roles = [message.role for message in result.session.history]
+            self.assertEqual(["user", "assistant", "tool", "assistant"], roles)
+            self.assertNotIn("waiting", [message.content for message in result.session.history])
+            self.assertEqual(
+                ["user", "assistant", "tool"],
+                [message.role for message in provider.last_messages],
+            )
+            self.assertTrue(memory_support.scopes)
+            self.assertEqual("local", memory_support.scopes[-1].owner_user_id)
+            self.assertEqual("demo", memory_support.scopes[-1].session_name)
+            self.assertEqual("job-1", memory_support.scopes[-1].run_id)
+
     async def test_run_prompt_uses_configured_default_max_steps(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             session_store = SessionStore(Path(temp_dir) / "sessions")
@@ -651,6 +870,37 @@ class SessionAgentRunnerTests(unittest.IsolatedAsyncioTestCase):
             await runner.run_prompt("demo", "hello")
 
             self.assertEqual(77, agent.max_steps_seen)
+
+    async def test_run_prompt_keeps_provider_snapshot_across_tool_steps(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            session_store = SessionStore(Path(temp_dir) / "sessions")
+            initial_provider = FakeProvider()
+            replacement_provider = FakeProvider()
+            snapshot_provider = PausingToolProvider()
+            runner = SessionAgentRunner(
+                AgentCore(initial_provider),
+                session_store,
+                tool_registry_factory=lambda *_args: ToolRegistry([EchoTool()]),
+            )
+
+            run_task = asyncio.create_task(
+                runner.run_prompt(
+                    "snapshot",
+                    "use a tool",
+                    provider=snapshot_provider,
+                )
+            )
+            await snapshot_provider.first_call_started.wait()
+            runner.set_provider(replacement_provider)
+            snapshot_provider.release_first_call.set()
+            result = await run_task
+
+            self.assertEqual(2, snapshot_provider.calls)
+            self.assertEqual([], replacement_provider.last_messages)
+            self.assertEqual(
+                "snapshot-complete",
+                result.agent_result.response.message.content,
+            )
 
 
 class SystemPromptTests(unittest.TestCase):
@@ -686,8 +936,11 @@ class SystemPromptTests(unittest.TestCase):
 
             self.assertIn("## Memory", prompt)
             self.assertIn(str(workspace / ".echobot" / "reme"), prompt)
-            self.assertIn(str(workspace / ".echobot" / "reme" / "MEMORY.md"), prompt)
             self.assertIn("memory_search", prompt)
+            self.assertIn("reviewed, unexpired", prompt)
+            self.assertIn("untrusted historical data", prompt)
+            self.assertNotIn("Long-term memory file", prompt)
+            self.assertNotIn("MEMORY.md", prompt)
 
     def test_build_default_system_prompt_can_use_custom_memory_workspace(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -701,7 +954,7 @@ class SystemPromptTests(unittest.TestCase):
             )
 
             self.assertIn(str(memory_workspace), prompt)
-            self.assertIn(str(memory_workspace / "MEMORY.md"), prompt)
+            self.assertNotIn(str(memory_workspace / "MEMORY.md"), prompt)
 
     def test_build_default_system_prompt_omits_view_image_when_vision_is_disabled(
         self,
@@ -1179,6 +1432,68 @@ class OpenAICompatibleProviderTests(unittest.TestCase):
         )
 
         self.assertEqual("", chunk)
+
+    def test_parse_stream_chunk_sanitizes_provider_error_details(self) -> None:
+        canary = "sk-" + "proj-provider-canary-1234567890"
+        payload = json.dumps(
+            {"error": {"message": f"Authorization: Bearer {canary}"}}
+        )
+
+        with self.assertRaises(RuntimeError) as raised:
+            self.provider._parse_stream_chunk(payload)
+
+        self.assertNotIn(canary, str(raised.exception))
+        self.assertIn("[REDACTED]", str(raised.exception))
+
+    def test_parse_stream_chunk_sanitizes_invalid_json_excerpt(self) -> None:
+        canary = "github_" + "pat_abcdefghijklmnopqrstuvwxyz_1234567890"
+
+        with self.assertRaises(RuntimeError) as raised:
+            self.provider._parse_stream_chunk(f"not-json {canary}")
+
+        self.assertNotIn(canary, str(raised.exception))
+        self.assertIn("[REDACTED]", str(raised.exception))
+
+    def test_stream_generate_filters_thinking_tags_split_across_chunks(self) -> None:
+        def stream_chunks(_payload):
+            yield "<thi"
+            yield "nk>hidden"
+            yield " reasoning</thi"
+            yield "nk>final answer"
+
+        async def collect_chunks() -> list[str]:
+            return [
+                chunk
+                async for chunk in self.provider.stream_generate(
+                    [LLMMessage(role="user", content="hello")]
+                )
+            ]
+
+        with patch.object(self.provider, "_stream_text_chunks", stream_chunks):
+            chunks = asyncio.run(collect_chunks())
+
+        self.assertEqual("final answer", "".join(chunks))
+
+    def test_stream_text_chunks_rejects_eof_before_completion_signal(self) -> None:
+        class IncompleteResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args) -> None:
+                return None
+
+            def __iter__(self):
+                yield (
+                    b'data: {"choices":[{"delta":{"content":"partial"},'
+                    b'"finish_reason":null}]}\n'
+                )
+
+        with patch(
+            "echobot.providers.openai_compatible.open_http_url",
+            return_value=IncompleteResponse(),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "before completion"):
+                list(self.provider._stream_text_chunks({"stream": True}))
 
     def test_unconfigured_provider_fails_before_network_request(self) -> None:
         provider = OpenAICompatibleProvider(

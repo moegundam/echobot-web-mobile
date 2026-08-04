@@ -49,28 +49,39 @@ ghcr.io/moegundam/echobot-web-mobile:sha-<commit>
 開發/測試可直接拉取 immutable SHA tag；正式部署必須使用 registry 回報的 digest：
 
 ```shell
+docker login ghcr.io
 docker pull ghcr.io/moegundam/echobot-web-mobile:sha-<commit>
 ```
+
+私有 package 建議使用只有 `read:packages` 的 GitHub token，並以 `--password-stdin` 登入；不要把 token 寫進 shell history 或 repo。
 
 Production profile 不接受 mutable tag：
 
 ```shell
-export ECHOBOT_IMAGE_SHA256='<64-character digest value without sha256:>'
-docker compose -f compose.production.yaml up -d
+cp docker.env.example docker.env.local
+# 編輯 docker.env.local：
+# ECHOBOT_IMAGE_SHA256=<64-character digest value without sha256:>
+# ECHOBOT_ADMIN_ALLOWLIST=admin@example.com
+# ECHOBOT_OPERATOR_ALLOWLIST=operator@example.com
+docker compose --env-file docker.env.local -f compose.production.yaml config
+docker compose --env-file docker.env.local -f compose.production.yaml up -d
+curl -fsS http://127.0.0.1:8080/healthz
 ```
 
-開啟：
+Production profile 會要求可信 proxy assertion；loopback 只用於 `/healthz`。不要透過 `http://127.0.0.1:8080` 開啟受保護頁面，因為直接請求沒有 Cloudflare Access identity，正確結果是 `401`。登入 Access 後由 HTTPS hostname 開啟：
 
 ```text
-http://127.0.0.1:8080/console
-http://127.0.0.1:8080/stage?session_name=demo
-http://127.0.0.1:8080/messenger
-http://127.0.0.1:8080/admin
+https://echobot.example.com/console
+https://echobot.example.com/stage?session_name=demo
+https://echobot.example.com/messenger
+https://echobot.example.com/admin
 ```
 
 ### 設定模型
 
 `docker.env.local` 只放本機或部署環境的 secret，不要 commit。
+
+MCP `secret_ref` 支援 legacy `ENV_NAME`、`env:ENV_NAME` 與 `keyring:account`；`file:` reference 會被拒絕。`_FILE` 仍由 environment store 處理。Container 應使用 environment 或 mounted `_FILE` secret，不要依賴 host keychain；`ECHOBOT_KEYRING_SERVICE` 只在使用 OS keyring 時變更 service name。
 
 ```text
 LLM_BASE_URL=https://api.openai.com/v1
@@ -126,6 +137,15 @@ Compose 預設包含：
 
 如果要給手機或外部網路使用，請讓 Cloudflare Tunnel / Caddy 連到 loopback ingress `127.0.0.1:8080` 並提供 HTTPS，不要直接 publish app port 或匿名暴露到公網。
 
+語音與 MCP 的 container 預設同樣 fail closed：
+
+- Kokoro、SenseVoice、Silero 自動下載預設關閉；先把已驗證資產預載到 `echobot_data`，或在單次維護時段明確開啟並保留 SHA-256。
+- Session Privacy Mode 下，語音 provider、排程、Open WebUI 與 Gateway 外送都使用同一份 Session policy。
+- `ECHOBOT_MCP_MAINTENANCE_ENABLED=false` 是預設。即使啟用，HTTP scope 與 stdio allowlist 仍會限制實際 transport。
+- 無法解析 Session policy 的 queued outbound 不會送到平台 adapter。
+
+完整設定見 [Session Privacy Enforcement PR4.2](../implementation/privacy-speech-mcp-gateway-pr4-2-2026-08-03.md)。
+
 ### 維護命令
 
 ```shell
@@ -141,6 +161,15 @@ docker compose down
 docker compose build --pull
 docker compose up -d
 ```
+
+備份 named volume 中的 runtime data：
+
+```shell
+mkdir -p backups
+docker compose cp echobot:/app/.echobot ./backups/echobot-data
+```
+
+確認備份可讀後再進行破壞性維護。`docker.env.local` 含 secrets，需另存於 Git 以外的權限受控位置。
 
 刪除 runtime volume 會移除 session/history/attachments，除非已備份，否則不要執行：
 
@@ -204,28 +233,39 @@ ghcr.io/moegundam/echobot-web-mobile:sha-<commit>
 Development and test environments may pull an immutable SHA tag. Production must use the registry-reported digest:
 
 ```shell
+docker login ghcr.io
 docker pull ghcr.io/moegundam/echobot-web-mobile:sha-<commit>
 ```
+
+For a private package, use a GitHub token limited to `read:packages` and pass it through `--password-stdin`. Never put the token in shell history or the repository.
 
 The production profile rejects mutable tags:
 
 ```shell
-export ECHOBOT_IMAGE_SHA256='<64-character digest value without sha256:>'
-docker compose -f compose.production.yaml up -d
+cp docker.env.example docker.env.local
+# Edit docker.env.local:
+# ECHOBOT_IMAGE_SHA256=<64-character digest value without sha256:>
+# ECHOBOT_ADMIN_ALLOWLIST=admin@example.com
+# ECHOBOT_OPERATOR_ALLOWLIST=operator@example.com
+docker compose --env-file docker.env.local -f compose.production.yaml config
+docker compose --env-file docker.env.local -f compose.production.yaml up -d
+curl -fsS http://127.0.0.1:8080/healthz
 ```
 
-Open:
+The production profile requires a trusted proxy assertion; loopback is only for `/healthz`. Do not open protected pages through `http://127.0.0.1:8080`, because direct requests have no Cloudflare Access identity and correctly return `401`. After Access login, use the HTTPS hostname:
 
 ```text
-http://127.0.0.1:8080/console
-http://127.0.0.1:8080/stage?session_name=demo
-http://127.0.0.1:8080/messenger
-http://127.0.0.1:8080/admin
+https://echobot.example.com/console
+https://echobot.example.com/stage?session_name=demo
+https://echobot.example.com/messenger
+https://echobot.example.com/admin
 ```
 
 ### Model Configuration
 
 `docker.env.local` is for local or deployment secrets. Do not commit it.
+
+MCP `secret_ref` accepts legacy `ENV_NAME`, `env:ENV_NAME`, and `keyring:account`; `file:` references are rejected. `_FILE` remains handled by the environment store. Containers should use environment variables or mounted `_FILE` secrets instead of the host keychain; `ECHOBOT_KEYRING_SERVICE` changes the service name only when an OS keyring is used.
 
 ```text
 LLM_BASE_URL=https://api.openai.com/v1
@@ -281,6 +321,15 @@ Compose includes:
 
 For mobile or internet access, point Cloudflare Tunnel / Caddy at the loopback ingress `127.0.0.1:8080` and provide HTTPS. Do not publish the app port or expose it anonymously.
 
+Speech and MCP container defaults also fail closed:
+
+- Kokoro, SenseVoice, and Silero automatic downloads are disabled. Preload verified assets into `echobot_data`, or explicitly enable one maintenance-window download while keeping SHA-256 verification.
+- Session Privacy Mode applies the same Session policy to speech providers, schedules, Open WebUI, and Gateway delivery.
+- `ECHOBOT_MCP_MAINTENANCE_ENABLED=false` is the default. Enabling it still leaves HTTP scope and the stdio allowlist enforced at the transport.
+- Queued outbound with an unresolved Session policy never reaches a platform adapter.
+
+See [Session Privacy Enforcement PR4.2](../implementation/privacy-speech-mcp-gateway-pr4-2-2026-08-03.md) for the complete configuration.
+
 ### Maintenance Commands
 
 ```shell
@@ -296,6 +345,15 @@ Rebuild while keeping runtime data:
 docker compose build --pull
 docker compose up -d
 ```
+
+Back up runtime data from the named volume:
+
+```shell
+mkdir -p backups
+docker compose cp echobot:/app/.echobot ./backups/echobot-data
+```
+
+Verify that the backup is readable before destructive maintenance. `docker.env.local` contains secrets and must be stored separately in access-controlled storage outside Git.
 
 Removing the runtime volume deletes sessions, history, and attachments. Do not run this without a backup:
 

@@ -56,6 +56,134 @@ class _BlockingCoordinator:
 
 
 class SessionLifecycleRaceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_agent_session_target_collision_does_not_rename_primary(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            primary_store = SessionStore(root / "sessions")
+            agent_store = SessionStore(root / "agent-sessions")
+            primary_store.create_session("old")
+            old_agent = agent_store.create_session("old")
+            old_agent.history = []
+            agent_store.save_session(old_agent)
+            new_agent = agent_store.create_session("new")
+            new_agent.compressed_summary = "target history must not be mixed"
+            agent_store.save_session(new_agent)
+            service = SessionLifecycleService(
+                primary_store,
+                agent_store,
+            )
+
+            with self.assertRaisesRegex(ValueError, "already exists: new"):
+                await service.rename_session("old", "new")
+
+            self.assertTrue(primary_store.has_session("old"))
+            self.assertFalse(primary_store.has_session("new"))
+            self.assertTrue(agent_store.has_session("old"))
+            self.assertEqual(
+                "target history must not be mixed",
+                agent_store.load_session("new").compressed_summary,
+            )
+
+    async def test_agent_session_partial_rename_rolls_back_both_stores(self) -> None:
+        class FailingAgentStore(SessionStore):
+            fail_next_rename = False
+
+            def rename_session(self, old_name: str, new_name: str):
+                renamed = super().rename_session(old_name, new_name)
+                if self.fail_next_rename:
+                    self.fail_next_rename = False
+                    raise OSError("injected agent rename failure")
+                return renamed
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            primary_store = SessionStore(root / "sessions")
+            agent_store = FailingAgentStore(root / "agent-sessions")
+            primary = primary_store.create_session("old")
+            primary.compressed_summary = "primary-canary"
+            primary_store.save_session(primary)
+            agent = agent_store.create_session("old")
+            agent.compressed_summary = "agent-canary"
+            agent_store.save_session(agent)
+            service = SessionLifecycleService(primary_store, agent_store)
+            agent_store.fail_next_rename = True
+
+            with self.assertRaisesRegex(OSError, "agent rename failure"):
+                await service.rename_session("old", "new")
+
+            self.assertFalse(primary_store.has_session("new"))
+            self.assertFalse(agent_store.has_session("new"))
+            self.assertEqual(
+                "primary-canary",
+                primary_store.load_session("old").compressed_summary,
+            )
+            self.assertEqual(
+                "agent-canary",
+                agent_store.load_session("old").compressed_summary,
+            )
+
+    async def test_delete_callbacks_run_inside_lifecycle_barrier(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            store = SessionStore(Path(temp_dir) / "sessions")
+            store.create_session("delete-callback-order")
+            store.create_session("replacement")
+            store.set_current_session("replacement")
+            coordinator = _BlockingCoordinator("unused")
+            coordinator.release_restore.set()
+            service = SessionLifecycleService(store, coordinator=coordinator)
+            events: list[str] = []
+
+            async def before_delete(session_name: str) -> None:
+                self.assertEqual("delete-callback-order", session_name)
+                self.assertIn(session_name, coordinator.deleted_sessions)
+                self.assertTrue(store.has_session(session_name))
+                events.append("before")
+
+            async def after_delete(session_name: str) -> None:
+                self.assertEqual("delete-callback-order", session_name)
+                self.assertIn(session_name, coordinator.deleted_sessions)
+                self.assertFalse(store.has_session(session_name))
+                events.append("after")
+
+            deleted = await service.delete_session(
+                "delete-callback-order",
+                before_delete=before_delete,
+                after_delete=after_delete,
+            )
+
+            self.assertTrue(deleted)
+            self.assertEqual(["before", "after"], events)
+            self.assertIn("delete-callback-order", coordinator.deleted_sessions)
+
+    async def test_before_delete_failure_restores_session_lifecycle_state(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            store = SessionStore(Path(temp_dir) / "sessions")
+            store.create_session("delete-callback-failure")
+            coordinator = _BlockingCoordinator("unused")
+            coordinator.release_restore.set()
+            service = SessionLifecycleService(store, coordinator=coordinator)
+            finalized = False
+
+            async def fail_before_delete(session_name: str) -> None:
+                self.assertIn(session_name, coordinator.deleted_sessions)
+                self.assertTrue(store.has_session(session_name))
+                raise RuntimeError("injected cleanup failure")
+
+            async def after_delete(_session_name: str) -> None:
+                nonlocal finalized
+                finalized = True
+
+            with self.assertRaisesRegex(RuntimeError, "cleanup failure"):
+                await service.delete_session(
+                    "delete-callback-failure",
+                    before_delete=fail_before_delete,
+                    after_delete=after_delete,
+                )
+
+            self.assertTrue(store.has_session("delete-callback-failure"))
+            self.assertNotIn("delete-callback-failure", coordinator.deleted_sessions)
+            self.assertFalse(finalized)
+
     async def test_metadata_update_cannot_revive_renamed_session(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             store = SessionStore(Path(temp_dir) / "sessions")

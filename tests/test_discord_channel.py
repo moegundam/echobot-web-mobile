@@ -53,7 +53,7 @@ class DiscordChannelNativeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("discord", inbound.address.channel)
         self.assertEqual("1234", inbound.address.chat_id)
         self.assertEqual("42|allowed-user", inbound.sender_id)
-        self.assertEqual("42", inbound.address.user_id)
+        self.assertEqual("discord:42", inbound.address.user_id)
         self.assertEqual("ping", inbound.text)
         self.assertEqual(
             "https://cdn.example.test/image.png",

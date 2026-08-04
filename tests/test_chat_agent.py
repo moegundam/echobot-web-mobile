@@ -102,6 +102,45 @@ class ChatAgentTraceTests(unittest.TestCase):
         self.assertIn("[skill-resource] demo-skill | references/guide.md", output)
         self.assertIn("[tool-result] read_text_file", output)
 
+    def test_print_tool_trace_redacts_credentials_but_keeps_normal_output(self) -> None:
+        canary = "sk-" + "proj-secret-canary-1234567890"
+        messages = [
+            LLMMessage(
+                role="assistant",
+                content="",
+                tool_calls=[
+                    ToolCall(
+                        id="call-secret",
+                        name="remote_lookup",
+                        arguments=(
+                            '{"query":"ordinary question","api_key":"'
+                            + canary
+                            + '"}'
+                        ),
+                    )
+                ],
+            ),
+            LLMMessage(
+                role="tool",
+                content=(
+                    '{"ok":false,"error":"Authorization: Bearer '
+                    + canary
+                    + '","note":"ordinary result"}'
+                ),
+                tool_call_id="call-secret",
+            ),
+        ]
+
+        stream = io.StringIO()
+        with redirect_stdout(stream):
+            print_tool_trace(messages)
+
+        output = stream.getvalue()
+        self.assertNotIn(canary, output)
+        self.assertIn("[REDACTED]", output)
+        self.assertIn("ordinary question", output)
+        self.assertIn("ordinary result", output)
+
     def test_build_tool_trace_titles_detect_skill_results(self) -> None:
         self.assertEqual("[skill-call] activate_skill", build_tool_call_trace_title("activate_skill"))
         self.assertEqual("[tool-call] read_text_file", build_tool_call_trace_title("read_text_file"))

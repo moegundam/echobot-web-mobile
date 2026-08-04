@@ -15,9 +15,9 @@
 
 ## How Much This Fork Changes
 
-Based on the currently verifiable pages, APIs, tests, documentation, and smoke scripts, this fork adds or refactors **12 feature groups** compared with the original EchoBot, and fixes or tightens **9 categories of public-readiness issues**. This is counted by feature group, not by commit count, line diff, or individual button count.
+Based on the currently verifiable pages, APIs, tests, documentation, and smoke scripts, this fork adds or refactors **13 feature groups** compared with the original EchoBot, and fixes or tightens **9 categories of public-readiness issues**. This is counted by feature group, not by commit count, line diff, or individual button count.
 
-### 12 Added Or Refactored Feature Groups
+### 13 Added Or Refactored Feature Groups
 
 | # | Feature group | Description |
 |---:|---|---|
@@ -27,12 +27,13 @@ Based on the currently verifiable pages, APIs, tests, documentation, and smoke s
 | 4 | Admin backend | `/admin` now links guide, structure, deployment, models, voice, Live2D, characters, channels, and other setup pages |
 | 5 | Session-centered runtime | Session drives character, model, voice, Live2D, channel entry, and conversation state resolution |
 | 6 | Three-language i18n | English, Traditional Chinese, and Simplified Chinese switching for the main static and dynamic UI |
-| 7 | Device/display modes | Auto, mobile, portrait, landscape, desktop/dense modes for phone, tablet, and desktop usability |
-| 8 | Trusted-user namespace | Cloudflare Access / reverse-proxy trusted-header mode plus `.echobot/users/<user_id>` isolation |
+| 7 | Device/display modes | Auto, mobile, tablet, and desktop/dense modes for usable layouts across screen sizes |
+| 8 | Trusted-user / Session security | Cloudflare Access namespaces, durable Session Privacy Mode, and fail-closed speech/schedule/MCP/Gateway policy |
 | 9 | Stage Event Broker | user/session scoped SSE broker for subtitles, emotion, expression, motion, and Stage replay |
 | 10 | Runtime profiles | LLM, Voice, and Live2D Admin pages; characters bind a full interaction config and support package import/export |
 | 11 | Channel gateways | Telegram/Discord setup, smoke checks, stage target projection, and deterministic `/ping` verification |
 | 12 | Open WebUI / deployment / CI | Narrow OpenAPI bridge, Docker package, deployment readiness, public safety scan, browser smoke, and CI verification |
+| 13 | Session Memory v2 | SQLite user/session/character scopes, bulk lifecycle, durable Session/Character deletion journals, ReMe LRU, provenance, TTL, review, audit, and Privacy Mode isolation |
 
 ### 9 Fixed Or Tightened Issue Categories
 
@@ -56,17 +57,46 @@ Based on the currently verifiable pages, APIs, tests, documentation, and smoke s
 | Operation guide | Mobile Stage |
 | ![Operation guide](./docs/assets/screenshots/operation-guide.png) | ![Mobile Stage](./docs/assets/screenshots/stage-mobile.png) |
 
-## Upstream Sources And Attribution
+## Integration Scope, Sources, And Acknowledgements
 
-| Type | Project | How this edition uses it |
-|---|---|---|
-| Upstream base | [KdaiP/EchoBot](https://github.com/KdaiP/EchoBot) | Main repository source for Agent/runtime/WebUI/Live2D/ASR/TTS/Channel foundations |
-| Interaction reference | [Open-LLM-VTuber/Open-LLM-VTuber](https://github.com/Open-LLM-VTuber/Open-LLM-VTuber) | Reference only for Live2D, voice interaction, and VTuber UX; its backend is not merged |
-| Original license | MIT License | The original `LICENSE` is preserved; original copyright belongs to KdaiP, and this fork's additions are maintained by `moegundam` |
+The table below separates code and dependencies actually included in this repository from design references and external services connected through APIs or configuration. This prevents a reference project from being mistaken for an imported backend.
 
-Any future third-party project, model, asset, or document reference must state its source, license, and purpose in the README, the relevant documentation, or the asset directory.
+| Category | Project or service | Included in this repo | Actual relationship in this edition |
+|---|---|---:|---|
+| Implementation base | [KdaiP/EchoBot](https://github.com/KdaiP/EchoBot) | Yes | This repository extends EchoBot and preserves its Python/FastAPI, Agent, Web, Live2D, ASR/TTS, and Channel foundation. |
+| Interaction reference | [Open-LLM-VTuber/Open-LLM-VTuber](https://github.com/Open-LLM-VTuber/Open-LLM-VTuber) | No | Reference for Live2D, voice interaction, ASR/TTS, and VTuber UX; its backend, tests, and assets are not merged. |
+| Architecture reference | [tinyhumansai/openhuman](https://github.com/tinyhumansai/openhuman) | No | Reference for durable runs, scoped memory, model routing, MCP, privacy mode, and approval workflows; no source, tests, assets, submodule, or runtime dependency is added. OpenHuman currently uses GPL-3.0, so this repository keeps an explicit reference-only boundary while remaining MIT. |
+| Actual runtime dependency | [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) | Yes | The native MCP client uses the official `mcp==2.0.0` package. EchoBot owns the profile, discovery, allowlist, secret-reference, policy, and approval boundaries. |
+| Operator tool entry | [Open WebUI](https://github.com/open-webui/open-webui) | No | Connected through EchoBot's narrow OpenAPI bridge; Open WebUI is not vendored and does not replace EchoBot Stage, Console, Admin, or Channel gateways. |
+| Deployment and login | [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) / Access | No | Connected through HTTPS, trusted-user headers, and Access policy; Cloudflare runtime is not bundled in this repository. |
+| External messaging | Telegram / Discord | No | Connected through bot APIs and gateway adapters; tokens remain in local secrets or environment configuration and never enter Git. |
+| Model services | LiteLLM / Ollama / vLLM / OpenAI-compatible APIs | No | Connected through provider endpoints and model profiles; model weights and provider services are not bundled in the EchoBot image. |
 
-EchoBot remains the implementation base. [Open-LLM-VTuber/Open-LLM-VTuber](https://github.com/Open-LLM-VTuber/Open-LLM-VTuber) is not merged into this backend. It is used only as a reference for Live2D, ASR/TTS, VTuber interaction design, and desktop-companion style UX.
+### What This Edition Actually Adds
+
+- Stage, Messenger, Console, and Admin entrances, while preserving `/web` as a compatibility entry.
+- A Session-centered runtime connecting Character, LLM, Voice, Live2D, Channel entry, and conversation state.
+- Three-language i18n, mobile/tablet/desktop display modes, the Stage Event Broker, Telegram/Discord smoke checks, and the Open WebUI narrow bridge.
+- LLM, Voice, Live2D, Character package, Session Memory v2, Privacy Mode, Tool Policy, Durable Run, and native MCP management capabilities.
+- Deployment, architecture, API, operation, troubleshooting, public-safety, and CI documentation so current behavior and unfinished boundaries remain reviewable.
+
+### Explicitly Not Included
+
+- No second Open-LLM-VTuber or OpenHuman backend is created.
+- No OpenHuman GPL-3.0 source, tests, assets, or generated code are copied or adapted into this MIT repository.
+- Bot tokens, API keys, Cloudflare tokens, Open WebUI tokens, model weights, and local `.echobot/` data are not committed to Git.
+- Live2D assets, model weights, voice providers, messaging platforms, and external services have their own licenses or terms; this repository's MIT license does not grant rights to those third-party materials or services.
+
+### Acknowledgements
+
+Thank you to the maintainers and contributors of the following projects, which helped this EchoBot Web/Mobile edition improve on a proven foundation:
+
+- [KdaiP/EchoBot](https://github.com/KdaiP/EchoBot) for the main architecture and original MIT-licensed foundation.
+- [Open-LLM-VTuber](https://github.com/Open-LLM-VTuber/Open-LLM-VTuber) for Live2D and voice-interaction design references.
+- [OpenHuman](https://github.com/tinyhumansai/openhuman) for architectural inspiration around durable runs, MCP, memory, and privacy workflows. This is a reference-only acknowledgement and does not imply code integration or endorsement.
+- The upstream EchoBot README also acknowledges [nanobot](https://github.com/HKUDS/nanobot), [CoPaw](https://github.com/agentscope-ai/CoPaw), and [AstrBot](https://github.com/AstrBotDevs/AstrBot). This fork preserves that upstream provenance; the classifications in this README and the documentation define what this fork actually includes.
+
+When a new third-party project, model, asset, or document is referenced, record its source, license, and purpose in the README, relevant documentation, or asset directory. These acknowledgements do not imply endorsement by third parties and do not replace their individual license terms.
 
 ## Feature Details
 
@@ -81,7 +111,8 @@ Original EchoBot mainly used `/web` as the operation page. This edition adds and
 | Console | `/console` | Operator workbench, carrying the original `/web` control surface |
 | Compatible Web | `/web` | Preserved legacy entry, mapped to Console |
 | Admin | `/admin` | Admin index, health, API docs, jobs, and management pages |
-| Operation Guide | `/admin/guide` | Operation, setup, expected outcomes, failure signs, and troubleshooting |
+| Operation Guide | `/guide` | Role-aware usage, expected outcomes, and troubleshooting |
+| Admin Operation Guide | `/admin/guide` | Full Admin setup and deployment guidance, sharing role-filtered content with `/guide` |
 | Site Structure | `/admin/structure` | Route map, Console sections, and API namespace boundaries |
 | Sessions | `/admin/sessions` | Create, inspect, and maintain Sessions; Session is the core entity for character, model, channel entry, and conversation state |
 | Characters | `/admin/characters` | Manage role prompts, LLM / Voice / Live2D bindings, emotion maps, and character package import/export |
@@ -97,9 +128,11 @@ Original EchoBot mainly used `/web` as the operation page. This edition adds and
 This edition adds consistent language and display controls:
 
 - Languages: English, Traditional Chinese, Simplified Chinese.
-- Display modes: Auto, Mobile, Portrait, Landscape, Desktop / Dense.
+- Display modes: Auto, Mobile, Tablet, Desktop / Dense.
 - Console, Stage, Messenger, and Admin pages share the same switching pattern.
 - `/console` adapts its operation layout based on device and selected display mode.
+- Stage full screen and automatic control-bar hiding support presentation use. Mouse-wheel, touch zoom, and reset controls share one character-view state.
+- Console includes model and voice search. After `Apply to Stage`, the `Applied to Stage` status means the change is temporary for the selected Session and does not overwrite an Admin profile.
 
 ### 3. Sitewide Language Switching
 
@@ -138,10 +171,14 @@ python -m echobot app --host 127.0.0.1 --port 8001
 This edition adds trusted-header support so private-test data can be isolated by logged-in identity:
 
 - Default trusted user header: `Cf-Access-Authenticated-User-Email`
+- Tunnel/production profiles also require `Cf-Access-Jwt-Assertion`; after `cloudflared` validates the JWT, EchoBot compares its email claim with the trusted user header.
 - When enabled, protected pages, API docs, `/api/*`, and the ASR WebSocket require a trusted user id.
 - Sessions, history, jobs, attachments, and settings are stored under `.echobot/users/<user_id>/...`.
 - Different users should not see each other's sessions, history, jobs, attachments, or Stage events.
-- `ECHOBOT_ADMIN_ALLOWLIST` can restrict high-risk mutation APIs for runtime, channels, roles, and LLM/voice/Live2D profiles.
+- `ECHOBOT_ADMIN_ALLOWLIST` names administrators who may enter `/admin*` and manage secrets, providers, channels, deployment, and persistent configuration.
+- `ECHOBOT_OPERATOR_ALLOWLIST` may separately name operators who can enter `/web` and `/console`, operate their own sessions, and apply temporary Stage/runtime overrides without overwriting Admin profiles.
+- Operators cannot enter `/admin*`, read owner-global status, upload persistent assets, change provider endpoints, or use `auto` / `force_agent` Agent routes. Regular testers continue to use only `/messenger` and `/stage`.
+- Web config, Session runtime-context, and health responses redact provider endpoints, API-key status, local resource paths, Channel/bus status, and global runtime settings for non-Admin callers.
 
 ### 6. Stage Event Broker
 
@@ -192,7 +229,20 @@ Runtime model configuration is split across three Admin pages so model, voice, a
 - Imports can use a new character name or overwrite an existing character.
 - v1 uses JSON packages and does not bundle Live2D asset files; model API keys are still filled from `/admin/models`.
 
-### 10. Channels Admin Page
+### 10. Session Memory v2
+
+Session Memory v2 is a local-first, Session-centered memory layer:
+
+- SQLite is authoritative for the `user`, `session`, and `character` scopes; review, expiry, revision, provenance, and audit are explicit state.
+- Session deletion uses a four-stage durable journal and fail-closed tombstone. Startup reconciliation resumes incomplete cleanup, while corrupt or pending state blocks recreating the same Session name.
+- Character deletion uses a durable `role_deleted -> memory_deleted -> settings_deleted` journal. The Role is removed first and referencing Sessions are reset. A failure keeps the Character name reserved, and the next startup finishes memory and settings cleanup before activation.
+- ReMe is optional and non-authoritative. ReMe scopes use an LRU with a default maximum of 8, configurable with `ECHOBOT_MEMORY_REME_MAX_SCOPES` from 1 to 64; it contributes compressed summaries only, while original history remains the fallback.
+- `ECHOBOT_MEMORY_RETENTION_DAYS` defaults to 90 for physically purging expired or deleted memory. Only audit rows belonging to physically purged memory are removed in the same transaction; audit trails for active memory remain.
+- Scope rename, delete, restore, and related audit writes use bulk SQLite operations to reduce per-entry work.
+- Persisted provider and secret-like values pass through a bounded sanitizer; API keys, bot tokens, credentials, URL userinfo, escaped assignments, and private keys are redacted while approved secret references can remain.
+- Memory is untrusted historical data. Data envelopes, policy checks, and permission boundaries reduce prompt-injection risk; memory does not grant tools, approvals, or Privacy Mode changes, and the system does not claim that a model can never execute an embedded request.
+
+### 11. Channels Admin Page
 
 `/admin/channels` has been upgraded from a read-only planning page into a messaging-platform setup entry:
 
@@ -207,15 +257,25 @@ Runtime model configuration is split across three Admin pages so model, voice, a
 - Production messaging gateways can set `mirror_to_stage` and `stage_session_name`; the maintainer environment has verified Telegram `/ping TG_OK` inbound reply and `/stage` mirroring.
 - The Discord webhook bridge can receive secret-protected local or reverse-proxy inbound requests. The native Discord bot events adapter is implemented, and the maintainer environment has verified Discord `/ping DISCORD_OK` gateway reply and `/stage` mirroring. Production still requires a repo-external bot token, Discord Developer Portal Message Content Intent, and an EchoBot restart.
 - Messaging gateways include deterministic `/ping <text>` / `/smoke <text>` smoke commands so platform E2E tests do not depend on LLM exact-output obedience.
+- External runtime owner ids are platform-prefixed (for example, `telegram:123` and `discord:123`), so equal numeric ids cannot share Sessions, memory, or attachments across platforms.
 
-### 11. Deployment And Architecture Documentation
+### 12. Deployment And Architecture Documentation
 
 This edition adds planning, site structure, and reference documents:
 
+- [`docs/README.md`](./docs/README.md): complete documentation entrypoint grouped into current operation, reference/planning, and historical records.
 - [`docs/implementation/echobot-web-mobile-integration-plan.md`](./docs/implementation/echobot-web-mobile-integration-plan.md)
 - [`docs/implementation/echobot-web-page-links.md`](./docs/implementation/echobot-web-page-links.md)
 - [`docs/implementation/echobot-web-site-structure.md`](./docs/implementation/echobot-web-site-structure.md)
 - [`docs/implementation/open-llm-vtuber-reference-gap.md`](./docs/implementation/open-llm-vtuber-reference-gap.md)
+- [`docs/architecture/modular-runtime-foundation-2026-07-20.md`](./docs/architecture/modular-runtime-foundation-2026-07-20.md)
+- [`docs/architecture/modular-api-review-2026-07-20.md`](./docs/architecture/modular-api-review-2026-07-20.md)
+- [`docs/architecture/stage-event-broker.md`](./docs/architecture/stage-event-broker.md)
+- [`docs/database/session-store-backends.md`](./docs/database/session-store-backends.md)
+- [`docs/implementation/privacy-speech-mcp-gateway-pr4-2-2026-08-03.md`](./docs/implementation/privacy-speech-mcp-gateway-pr4-2-2026-08-03.md)
+- [`docs/implementation/secret-references-pr4-3-2026-08-03.md`](./docs/implementation/secret-references-pr4-3-2026-08-03.md)
+
+The runtime foundation now includes bounded user runtimes and caches, revisioned runtime context with `ETag`/`304`, JSONL/SQLite Session repositories, and explicit migration/export. The memory Stage broker is single-worker only; multi-worker deployments must select Redis explicitly and never silently fall back to memory.
 
 ## Current Status And Public-Repo Notes
 
@@ -229,6 +289,7 @@ Completed so far:
 - Telegram/Discord and Open WebUI have historical maintainer-environment evidence, while Voice TTS/ASR has local smoke evidence. A new deployment must still rerun fresh platform, Stage, permission, and device acceptance.
 - Console/Admin UX has been tightened: route mode no longer shows raw enum values, Messenger uses the Session route mode, Stage/Messenger include cross-surface navigation, and Open WebUI/Channels show repeatable entrypoint and verified-platform status.
 - The public-facing safety default is now `ECHOBOT_SHELL_SAFETY_MODE=workspace-write`.
+- Session Privacy Mode now covers ASR/TTS/VAD, cron/heartbeat, Open WebUI, and external Gateway delivery. Outbound is checked before queueing and immediately before platform adapter `send()`; MCP maintenance and speech-model downloads are disabled by default.
 - Compose uses a loopback Nginx ingress while the app port remains internal. Ingress enforces request-size, rate, and stream-connection limits, dynamically re-resolves the app through Docker DNS, and uses an HTTP live healthcheck against the serving path.
 - Runtime/dev dependencies use hash-enforced locks. CI records separate SBOM/Trivy evidence for Python dependencies, the EchoBot app image, and the Nginx ingress image, then creates provenance/attestation for the app image. Publication completion is determined by the current GitHub Actions run.
 
@@ -268,7 +329,19 @@ LLM_MODEL=your-model-name
 LLM_BASE_URL=https://your-provider.example/v1
 ```
 
+Automatic speech-model download is disabled by default, so a first text-only startup does not fetch Kokoro, SenseVoice, or Silero:
+
+```text
+ECHOBOT_TTS_KOKORO_AUTO_DOWNLOAD=false
+ECHOBOT_ASR_SHERPA_AUTO_DOWNLOAD=false
+ECHOBOT_VAD_SILERO_AUTO_DOWNLOAD=false
+```
+
+When local assets are required, preferably preload them during a maintenance window using the SHA-256 values in `.env.example`. If download is explicitly enabled, allow time and disk space. These flags do not disable an external OpenAI-compatible speech provider.
+
 Configure local models, remote private model services, and API keys in your own `.env` file or secret manager. Do not put real hosts, tailnet IPs, model inventories, or keys into a public repository.
+
+MCP `secret_ref` accepts legacy `ENV_NAME`, `env:ENV_NAME`, and `keyring:account`; `file:` references are rejected. Containers should use environment variables or mounted `_FILE` secrets instead of the host keychain. See [`docs/implementation/secret-references-pr4-3-2026-08-03.md`](./docs/implementation/secret-references-pr4-3-2026-08-03.md).
 
 ### Model And CUDA Deployment Strategy
 
@@ -315,6 +388,16 @@ http://127.0.0.1:8000/stage?session_name=demo
 http://127.0.0.1:8000/messenger
 http://127.0.0.1:8000/admin
 ```
+
+### 5. First Success In 10–15 Minutes
+
+1. As an Admin, open `/admin/models`, create or select an LLM profile, save it, and press Test connection. The UI reports a ready connection only after the real smoke succeeds.
+2. Open `/admin/characters`, create a character, and bind that LLM profile. Voice and Live2D can remain unset for the first text-only test.
+3. Open `/admin/sessions`, create a Session named `demo`, and select the character.
+4. As an Operator or Admin, open `/console`, select `demo`, and send one message. Console edits are temporary for the selected Session and do not overwrite Admin profiles.
+5. Open `/stage?session_name=demo` in another tab and confirm the same final reply appears as a subtitle. If it does not, first verify that Console and Stage use the same Session, then follow `/guide` troubleshooting.
+
+The first-success criterion is: model connection smoke passes, Console receives a reply, and Stage displays the final subtitle for the same Session. Voice and Live2D do not block this initial text path.
 
 ## Tests
 
