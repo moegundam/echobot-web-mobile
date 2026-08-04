@@ -25,6 +25,8 @@ sherpa-onnx==1.13.0
 sherpa-onnx-core==1.13.0
 
 # Gateway adapters
+# Keep the shared gateway HTTP client above the current security floor.
+aiohttp==3.14.3
 qq-botpy==1.2.1
 python-telegram-bot==22.7
 discord.py==2.7.1
