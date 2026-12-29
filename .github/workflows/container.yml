@@ -85,6 +85,31 @@ jobs:
           fi
           echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
 
+      - name: Test pulled image against the previous release before promotion
+        run: |
+          set -euo pipefail
+          digest="${{ steps.registry.outputs.digest }}"
+          candidate="${IMAGE_NAME}@${digest}"
+          test "$(docker image inspect --format '{{.Id}}' "$candidate")" = "$(docker image inspect --format '{{.Id}}' echobot-web-mobile:ci)"
+          # cefd95a is the compatibility baseline pinned by tests/rc_baseline.py.
+          previous="ghcr.io/moegundam/echobot-web-mobile@sha256:93a86bf44eae0b628523dd2fd9049fdde2f32449c3521378302dd0326452d26a"
+          docker pull "$previous"
+          volume="$(docker volume create)"
+          trap 'docker volume rm "$volume" >/dev/null' EXIT
+          fixture() {
+            docker run --rm -i --network none --cap-drop ALL --security-opt no-new-privileges \
+              -v "$volume:/app/.echobot" "$1" python - /app/.echobot "$2" < tests/upgrade_fixture.py
+          }
+          fixture "$previous" seed
+          fixture "$candidate" upgrade
+          fixture "$previous" rollback
+          fixture "$candidate" restored
+          docker run --rm -i --network none --cap-drop ALL --security-opt no-new-privileges \
+            -e ECHOBOT_DEPLOYMENT_PROFILE=local -e ECHOBOT_TRUSTED_USER_HEADER_ENABLED=false \
+            -e ECHOBOT_TRUSTED_USER_REQUIRED=false -e ECHOBOT_TRUSTED_USER_ASSERTION_REQUIRED=false \
+            -e ECHOBOT_ADMIN_REQUIRED=false -e ECHOBOT_REQUIRE_WEB_BUNDLE=1 \
+            "${IMAGE_NAME}@${digest}" python - < .ci/registry-smoke.py
+
       - name: Attest build provenance
         id: provenance
         uses: actions/attest-build-provenance@0f67c3f4856b2e3261c31976d6725780e5e4c373

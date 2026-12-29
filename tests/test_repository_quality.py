@@ -115,6 +115,16 @@ class RepositoryQualityTests(unittest.TestCase):
         self.assertLess(immutable_push, mutable_push)
         self.assertNotRegex(container, r"(?m)^\s*docker build(?:\s|\\)")
 
+    def test_registry_smoke_precedes_tag_promotion(self) -> None:
+        workflow = ROOT / ".github/workflows/container.yml"
+        steps = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]["publish"]["steps"]
+        commands = "\n".join(step.get("run", "") for step in steps)
+        smoke = commands.index(".ci/registry-smoke.py")
+        self.assertLess(commands.index('docker pull "${IMAGE_NAME}@${digest}"'), smoke)
+        self.assertIn('"${IMAGE_NAME}@${digest}"', commands[smoke - 150:smoke])
+        for tag in ("upgrade", "latest"):
+            self.assertLess(smoke, commands.index('docker push "${IMAGE_NAME}:' + tag + '"'))
+
     def test_verify_only_push_keeps_ci_and_skips_registry_writes(self) -> None:
         workflow = ROOT / ".github/workflows/container.yml"
         jobs = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]
