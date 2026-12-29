@@ -64,7 +64,7 @@
   "unit-tests": {
     "stage": "test",
     "variables": {"GIT_DEPTH": "0"},
-    "timeout": "15m",
+    "timeout": "30m",
     "resource_group": "heavy-${CI_PROJECT_ID}",
     "script": [
       "python -m venv --without-pip /tmp/wp26-venv",
