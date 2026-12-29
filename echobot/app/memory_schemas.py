@@ -37,6 +37,31 @@ class MemoryEntriesResponse(BaseModel):
     entries: list[MemoryEntryResponse] = Field(default_factory=list)
 
 
+class MemoryConflictResponse(BaseModel):
+    entry_ids: list[str] = Field(default_factory=list)
+    reason: str
+
+
+class MemoryInsightsResponse(BaseModel):
+    """Read-only review facts for the current, already authorized memory scope."""
+
+    entries: list[MemoryEntryResponse] = Field(default_factory=list)
+    duplicate_groups: list[list[str]] = Field(default_factory=list)
+    possible_conflicts: list[MemoryConflictResponse] = Field(default_factory=list)
+    context_entry_ids: list[str] = Field(default_factory=list)
+    retrieved_entry_ids: list[str] = Field(default_factory=list)
+    context_characters: int = Field(ge=0)
+    context_budget_characters: int = Field(ge=1)
+
+
+class MemoryInsightsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    session_name: str = Field(..., min_length=1, max_length=128)
+    query: str = Field(default="", max_length=2048)
+    max_context_chars: int = Field(default=4000, ge=1, le=32 * 1024)
+
+
 class CreateMemoryEntryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -88,5 +113,8 @@ __all__ = [
     "MemoryAuditResponse",
     "MemoryEntriesResponse",
     "MemoryEntryResponse",
+    "MemoryConflictResponse",
+    "MemoryInsightsResponse",
+    "MemoryInsightsRequest",
     "ReviewMemoryEntryRequest",
 ]

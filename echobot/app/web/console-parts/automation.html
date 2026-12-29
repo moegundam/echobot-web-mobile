@@ -1,0 +1,71 @@
+                    <details id="cron-panel" class="cron-panel" data-admin-only hidden>
+                        <summary class="cron-summary">
+                            <div class="cron-summary-main">
+                                <p class="section-title" data-i18n-key="console.cronJobs">CRON Jobs</p>
+                                <span id="cron-summary-text" class="muted-text" data-i18n-key="console.hidden">hidden</span>
+                            </div>
+                            <span class="cron-summary-icon" aria-hidden="true"></span>
+                        </summary>
+                        <div class="cron-panel-body">
+                            <div class="cron-toolbar">
+                                <span id="cron-status" class="muted-text" data-i18n-key="console.cronLoadAfterExpand">Expand to load CRON jobs</span>
+                                <button
+                                    id="cron-refresh-button"
+                                    class="ghost-button ghost-button-compact"
+                                    type="button"
+                                >
+                                    <span data-i18n-key="console.refresh">Refresh</span>
+                                </button>
+                            </div>
+                            <div id="cron-jobs" class="cron-jobs">
+                                <p class="cron-empty" data-i18n-key="console.cronEmpty">No CRON jobs.</p>
+                            </div>
+                        </div>
+                    </details>
+
+                    <details id="heartbeat-panel" class="heartbeat-panel" data-admin-only hidden>
+                        <summary class="heartbeat-summary">
+                            <div class="heartbeat-summary-main">
+                                <p class="section-title" data-i18n-key="console.heartbeatJobs">HEARTBEAT Jobs</p>
+                                <span id="heartbeat-summary-text" class="muted-text" data-i18n-key="console.hidden">hidden</span>
+                            </div>
+                            <span class="heartbeat-summary-icon" aria-hidden="true"></span>
+                        </summary>
+                        <div class="heartbeat-panel-body">
+                            <div class="heartbeat-toolbar">
+                                <div class="heartbeat-toolbar-text">
+                                    <span id="heartbeat-status" class="muted-text" data-i18n-key="console.heartbeatLoadAfterExpand">Expand to load HEARTBEAT jobs</span>
+                                    <p id="heartbeat-meta" class="muted-text heartbeat-meta">
+                                        <span data-i18n-key="console.heartbeatMetaLoading">Interval appears after loading</span>
+                                    </p>
+                                </div>
+                                <div class="heartbeat-toolbar-actions">
+                                    <button
+                                        id="heartbeat-refresh-button"
+                                        class="ghost-button ghost-button-compact"
+                                        type="button"
+                                    >
+                                        <span data-i18n-key="console.refresh">Refresh</span>
+                                    </button>
+                                    <button
+                                        id="heartbeat-save-button"
+                                        class="primary-button"
+                                        type="button"
+                                        disabled
+                                    >
+                                        <span data-i18n-key="console.save">Save</span>
+                                    </button>
+                                </div>
+                            </div>
+                            <label class="field heartbeat-field">
+                                <span>HEARTBEAT.md</span>
+                                <textarea
+                                    id="heartbeat-input"
+                                    class="heartbeat-input"
+                                    rows="10"
+                                    placeholder="Maintain loose recurring tasks here, such as checking todos or reviewing long-running items."
+                                    data-i18n-placeholder-key="console.heartbeatPlaceholder"
+                                ></textarea>
+                            </label>
+                        </div>
+                    </details>

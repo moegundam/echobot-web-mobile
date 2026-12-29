@@ -4,9 +4,10 @@ import asyncio
 from contextlib import asynccontextmanager
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 
 from ...memory import MemoryConflictError, MemoryEntry
+from ...memory.models import MemoryScopeContext
 from ...runtime.sessions import normalize_session_name
 from ..auth import AccessRole
 from ..memory_schemas import (
@@ -16,6 +17,9 @@ from ..memory_schemas import (
     MemoryAuditResponse,
     MemoryEntriesResponse,
     MemoryEntryResponse,
+    MemoryConflictResponse,
+    MemoryInsightsResponse,
+    MemoryInsightsRequest,
     ReviewMemoryEntryRequest,
 )
 from ..state import (
@@ -35,6 +39,46 @@ router = APIRouter(
 
 def _require_json_request(request: Request) -> None:
     _require_json_content_type(request)
+
+
+@router.post("/entries/insights", response_model=MemoryInsightsResponse)
+async def memory_insights(
+    payload: MemoryInsightsRequest,
+    response: Response,
+    _content_type: None = Depends(_require_json_request),
+    runtime=Depends(get_app_runtime),
+    _access_role: AccessRole = Depends(get_request_access_role),
+) -> MemoryInsightsResponse:
+    """Expose retrieval scope and budget facts for human review only."""
+    del _content_type
+    response.headers["Cache-Control"] = "no-store"
+    session = await _require_session(runtime, payload.session_name)
+    facts = await asyncio.to_thread(
+        _memory_service(runtime).inspect_context,
+        context=MemoryScopeContext(
+            owner_user_id=runtime.context.owner_user_id,
+            session_name=session,
+        ),
+        query=payload.query,
+        max_context_chars=payload.max_context_chars,
+    )
+    allowed_ids = {entry.memory_id for entry in facts["entries"]}
+    support = getattr(runtime.context, "memory_support", None)
+    recent_retrieval_ids = getattr(support, "recent_retrieval_ids", None)
+    retrieved_ids = (
+        () if not callable(recent_retrieval_ids) else recent_retrieval_ids(session)
+    )
+    return MemoryInsightsResponse(
+        entries=[_entry_response(entry) for entry in facts["entries"]],
+        duplicate_groups=facts["duplicate_groups"],
+        possible_conflicts=[MemoryConflictResponse(**item) for item in facts["possible_conflicts"]],
+        context_entry_ids=facts["context_entry_ids"],
+        retrieved_entry_ids=[
+            memory_id for memory_id in retrieved_ids if memory_id in allowed_ids
+        ],
+        context_characters=facts["context_characters"],
+        context_budget_characters=facts["context_budget_characters"],
+    )
 
 
 @router.get("/entries", response_model=MemoryEntriesResponse)

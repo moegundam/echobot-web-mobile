@@ -1,13 +1,16 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
 from copy import deepcopy
 from dataclasses import dataclass, replace
+from functools import wraps
 from pathlib import Path
 from typing import Any
 
 from ...atomic_files import atomic_write_text, durable_unlink
+from ...concurrency import AsyncReentrantLock
 from ...naming import normalize_name_token
 from ...orchestration import DEFAULT_ROLE_NAME, normalize_role_name
 from .character_profiles import normalize_emotion_maps
@@ -29,6 +32,56 @@ _RUNTIME_BINDING_FIELDS = frozenset(
         "default_channel_integration_id",
     }
 )
+
+
+class CharacterMutationRollbackError(RuntimeError):
+    """Preserve both the failed mutation and its failed compensation."""
+
+    def __init__(
+        self,
+        operation: str,
+        original_error: BaseException,
+        rollback_error: BaseException,
+    ) -> None:
+        self.operation = operation
+        self.original_error = original_error
+        self.rollback_error = rollback_error
+        super().__init__(
+            f"Character {operation} failed and rollback was incomplete: "
+            f"{type(rollback_error).__name__}: {rollback_error}",
+        )
+
+
+def durable_character_mutation(method):
+    """Serialize Character writes and let an in-flight transaction finish on cancel."""
+
+    @wraps(method)
+    async def wrapped(self, *args, **kwargs):
+        async def run_transaction():
+            lock = getattr(self._runtime, "session_binding_lock", None)
+            if lock is None:
+                return await method(self, *args, **kwargs)
+            if not isinstance(lock, AsyncReentrantLock):
+                raise TypeError(
+                    "Character mutations require AsyncReentrantLock for "
+                    "session_binding_lock",
+                )
+            async with lock:
+                return await method(self, *args, **kwargs)
+
+        task = asyncio.create_task(run_transaction())
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError as cancellation:
+            while not task.done():
+                try:
+                    await asyncio.shield(task)
+                except asyncio.CancelledError:
+                    continue
+            task.result()
+            raise cancellation
+
+    return wrapped
 
 
 class CharacterMutationJournalError(RuntimeError):

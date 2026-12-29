@@ -1,0 +1,376 @@
+                    <div class="console-control-section-heading">
+                        <div>
+                            <p class="section-title" data-i18n-key="console.groupLive2dStage">Live2D / Stage</p>
+                            <span class="muted-text" data-i18n-key="console.groupLive2dStageHelp">Character model, background, effects, and stage interaction.</span>
+                        </div>
+                    </div>
+                    <details id="live2d-panel" class="stage-background-panel">
+                        <summary class="stage-background-header">
+                            <div class="stage-background-header-main">
+                                <p class="section-title" data-i18n-key="console.live2dModel">Live2D Model</p>
+                            </div>
+                        </summary>
+                        <div class="stage-background-panel-body">
+                            <div class="field-grid">
+                                <label class="field field-span-full">
+                                    <span data-i18n-key="console.live2dModel">Live2D Model</span>
+                                    <select id="model-select"></select>
+                                </label>
+                            </div>
+                            <div class="stage-background-actions">
+                                <button
+                                    id="live2d-upload-button"
+                                    class="ghost-button ghost-button-compact"
+                                    type="button"
+                                    data-admin-only
+                                    hidden
+                                >
+                                    <span data-i18n-key="console.uploadLive2dFolder">Upload Live2D folder</span>
+                                </button>
+                                <input
+                                    id="live2d-upload-input"
+                                    type="file"
+                                    webkitdirectory
+                                    directory
+                                    multiple
+                                    hidden
+                                >
+                            </div>
+                        </div>
+                    </details>
+                    <details id="stage-background-panel" class="stage-background-panel">
+                        <summary class="stage-background-header">
+                            <div class="stage-background-header-main">
+                                <p class="section-title" data-i18n-key="console.stageBackground">Stage Background</p>
+                            </div>
+                        </summary>
+                        <div class="stage-background-panel-body">
+                            <div class="field-grid">
+                                <label class="field field-span-full">
+                                    <span data-i18n-key="console.stageBackground">Stage Background</span>
+                                    <select id="stage-background-select"></select>
+                                </label>
+                            </div>
+                            <div class="stage-background-actions">
+                                <button
+                                    id="stage-background-apply-button"
+                                    class="primary-button ghost-button-compact"
+                                    type="button"
+                                    data-i18n-key="console.applyBackgroundToStage"
+                                >
+                                    Apply background to Stage
+                                </button>
+                                <button
+                                    id="stage-background-upload-button"
+                                    class="ghost-button ghost-button-compact"
+                                    type="button"
+                                    data-admin-only
+                                    hidden
+                                >
+                                    <span data-i18n-key="console.uploadBackground">Upload background</span>
+                                </button>
+                                <button
+                                    id="stage-background-reset-button"
+                                    class="ghost-button ghost-button-compact"
+                                    type="button"
+                                >
+                                    <span data-i18n-key="console.restoreDefault">Restore default</span>
+                                </button>
+                                <input
+                                    id="stage-background-upload-input"
+                                    type="file"
+                                    accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+                                    hidden
+                                >
+                            </div>
+                            <p class="muted-text stage-background-apply-note" data-i18n-key="console.backgroundApplyHelp">
+                                Background changes update this Console preview first. Apply them to update the selected Stage session.
+                            </p>
+                            <div class="stage-background-transform-panel">
+                                <div class="stage-background-transform-header">
+                                    <p class="section-title" data-i18n-key="console.backgroundTransform">Background framing</p>
+                                    <button
+                                        id="stage-background-transform-reset-button"
+                                        class="ghost-button ghost-button-compact"
+                                        type="button"
+                                    >
+                                        <span data-i18n-key="console.resetCrop">Reset framing</span>
+                                    </button>
+                                </div>
+                                <div class="stage-background-transform-grid">
+                                    <label class="field">
+                                        <span class="field-label-with-value">
+                                            <span data-i18n-key="console.horizontalPosition">Horizontal position</span>
+                                            <output id="stage-background-position-x-value" for="stage-background-position-x-input">50%</output>
+                                        </span>
+                                        <input
+                                            id="stage-background-position-x-input"
+                                            type="range"
+                                            min="0"
+                                            max="100"
+                                            step="1"
+                                            value="50"
+                                        >
+                                    </label>
+                                    <label class="field">
+                                        <span class="field-label-with-value">
+                                            <span data-i18n-key="console.verticalPosition">Vertical position</span>
+                                            <output id="stage-background-position-y-value" for="stage-background-position-y-input">50%</output>
+                                        </span>
+                                        <input
+                                            id="stage-background-position-y-input"
+                                            type="range"
+                                            min="0"
+                                            max="100"
+                                            step="1"
+                                            value="50"
+                                        >
+                                    </label>
+                                    <label class="field">
+                                        <span class="field-label-with-value">
+                                            <span data-i18n-key="console.scale">Scale</span>
+                                            <output id="stage-background-scale-value" for="stage-background-scale-input">100%</output>
+                                        </span>
+                                        <input
+                                            id="stage-background-scale-input"
+                                            type="range"
+                                            min="60"
+                                            max="200"
+                                            step="1"
+                                            value="100"
+                                        >
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+                    </details>
+                    <details id="stage-effects-panel" class="stage-effects-panel">
+                        <summary class="stage-effects-header">
+                            <p class="section-title" data-i18n-key="console.stageEffects">Lighting Effects</p>
+                        </summary>
+                        <div class="stage-effects-panel-body">
+                            <div class="stage-background-actions stage-effects-panel-actions">
+                            <button
+                                id="stage-effects-reset-button"
+                                class="ghost-button ghost-button-compact"
+                                type="button"
+                            >
+                                <span data-i18n-key="console.resetParameters">Reset parameters</span>
+                            </button>
+                            </div>
+                            <div class="toggle-row">
+                                <label class="toggle-item">
+                                    <input id="stage-effects-enabled-checkbox" type="checkbox" checked>
+                                    <span data-i18n-key="console.globalEnabled">Enable all</span>
+                                </label>
+                                <label class="toggle-item">
+                                    <input id="stage-effects-background-blur-checkbox" type="checkbox" checked>
+                                    <span data-i18n-key="console.backgroundBlur">Background blur</span>
+                                </label>
+                                <label class="toggle-item">
+                                    <input id="stage-effects-light-enabled-checkbox" type="checkbox" checked>
+                                    <span data-i18n-key="console.lightEnabled">Light position</span>
+                                </label>
+                            </div>
+                            <div class="toggle-row">
+                                <label class="toggle-item">
+                                    <input id="stage-effects-light-float-checkbox" type="checkbox" checked>
+                                    <span data-i18n-key="console.lightFloat">Light drift</span>
+                                </label>
+                                <label class="toggle-item">
+                                    <input id="stage-effects-particles-enabled-checkbox" type="checkbox" checked>
+                                    <span data-i18n-key="console.airParticles">Air particles</span>
+                                </label>
+                            </div>
+                            <div class="stage-effects-grid">
+                                <label class="field">
+                                    <span class="field-label-with-value">
+                                        <span data-i18n-key="console.backgroundBlur">Background blur</span>
+                                        <output id="stage-effects-background-blur-value" for="stage-effects-background-blur-input">16</output>
+                                    </span>
+                                    <input
+                                        id="stage-effects-background-blur-input"
+                                        type="range"
+                                        min="0"
+                                        max="16"
+                                        step="0.5"
+                                        value="16"
+                                    >
+                                </label>
+                                <label class="field">
+                                    <span class="field-label-with-value">
+                                        <span data-i18n-key="console.lightX">Light X</span>
+                                        <output id="stage-effects-light-x-value" for="stage-effects-light-x-input">0%</output>
+                                    </span>
+                                    <input
+                                        id="stage-effects-light-x-input"
+                                        type="range"
+                                        min="0"
+                                        max="100"
+                                        step="1"
+                                        value="0"
+                                    >
+                                </label>
+                                <label class="field">
+                                    <span class="field-label-with-value">
+                                        <span data-i18n-key="console.lightY">Light Y</span>
+                                        <output id="stage-effects-light-y-value" for="stage-effects-light-y-input">0%</output>
+                                    </span>
+                                    <input
+                                        id="stage-effects-light-y-input"
+                                        type="range"
+                                        min="0"
+                                        max="100"
+                                        step="1"
+                                        value="0"
+                                    >
+                                </label>
+                                <label class="field">
+                                    <span class="field-label-with-value">
+                                        <span data-i18n-key="console.glowStrength">Glow strength</span>
+                                        <output id="stage-effects-glow-value" for="stage-effects-glow-input">25%</output>
+                                    </span>
+                                    <input
+                                        id="stage-effects-glow-input"
+                                        type="range"
+                                        min="0"
+                                        max="160"
+                                        step="1"
+                                        value="25"
+                                    >
+                                </label>
+                                <label class="field">
+                                    <span class="field-label-with-value">
+                                        <span data-i18n-key="console.vignetteStrength">Vignette strength</span>
+                                        <output id="stage-effects-vignette-value" for="stage-effects-vignette-input">23%</output>
+                                    </span>
+                                    <input
+                                        id="stage-effects-vignette-input"
+                                        type="range"
+                                        min="0"
+                                        max="60"
+                                        step="1"
+                                        value="23"
+                                    >
+                                </label>
+                                <label class="field">
+                                    <span class="field-label-with-value">
+                                        <span data-i18n-key="console.grainStrength">Grain strength</span>
+                                        <output id="stage-effects-grain-value" for="stage-effects-grain-input">16%</output>
+                                    </span>
+                                    <input
+                                        id="stage-effects-grain-input"
+                                        type="range"
+                                        min="0"
+                                        max="40"
+                                        step="1"
+                                        value="16"
+                                    >
+                                </label>
+                                <label class="field">
+                                    <span class="field-label-with-value">
+                                        <span data-i18n-key="console.particleDensity">Particle density</span>
+                                        <output id="stage-effects-particle-density-value" for="stage-effects-particle-density-input">30%</output>
+                                    </span>
+                                    <input
+                                        id="stage-effects-particle-density-input"
+                                        type="range"
+                                        min="0"
+                                        max="100"
+                                        step="1"
+                                        value="30"
+                                    >
+                                </label>
+                                <label class="field">
+                                    <span class="field-label-with-value">
+                                        <span data-i18n-key="console.particleOpacity">Particle opacity</span>
+                                        <output id="stage-effects-particle-opacity-value" for="stage-effects-particle-opacity-input">45%</output>
+                                    </span>
+                                    <input
+                                        id="stage-effects-particle-opacity-input"
+                                        type="range"
+                                        min="0"
+                                        max="160"
+                                        step="1"
+                                        value="45"
+                                    >
+                                </label>
+                                <label class="field">
+                                    <span class="field-label-with-value">
+                                        <span data-i18n-key="console.particleSize">Particle size</span>
+                                        <output id="stage-effects-particle-size-value" for="stage-effects-particle-size-input">150%</output>
+                                    </span>
+                                    <input
+                                        id="stage-effects-particle-size-input"
+                                        type="range"
+                                        min="40"
+                                        max="240"
+                                        step="1"
+                                        value="150"
+                                    >
+                                </label>
+                                <label class="field">
+                                    <span class="field-label-with-value">
+                                        <span data-i18n-key="console.particleSpeed">Particle speed</span>
+                                        <output id="stage-effects-particle-speed-value" for="stage-effects-particle-speed-input">80%</output>
+                                    </span>
+                                    <input
+                                        id="stage-effects-particle-speed-input"
+                                        type="range"
+                                        min="0"
+                                        max="260"
+                                        step="1"
+                                        value="80"
+                                    >
+                                </label>
+                                <label class="field">
+                                    <span class="field-label-with-value">
+                                        <span data-i18n-key="console.hue">Hue</span>
+                                        <output id="stage-effects-hue-value" for="stage-effects-hue-input">0&deg;</output>
+                                    </span>
+                                    <input
+                                        id="stage-effects-hue-input"
+                                        type="range"
+                                        min="-180"
+                                        max="180"
+                                        step="1"
+                                        value="0"
+                                    >
+                                </label>
+                                <label class="field">
+                                    <span class="field-label-with-value">
+                                        <span data-i18n-key="console.saturation">Saturation</span>
+                                        <output id="stage-effects-saturation-value" for="stage-effects-saturation-input">100%</output>
+                                    </span>
+                                    <input
+                                        id="stage-effects-saturation-input"
+                                        type="range"
+                                        min="0"
+                                        max="200"
+                                        step="1"
+                                        value="100"
+                                    >
+                                </label>
+                                <label class="field">
+                                    <span class="field-label-with-value">
+                                        <span data-i18n-key="console.contrast">Contrast</span>
+                                        <output id="stage-effects-contrast-value" for="stage-effects-contrast-input">100%</output>
+                                    </span>
+                                    <input
+                                        id="stage-effects-contrast-input"
+                                        type="range"
+                                        min="0"
+                                        max="200"
+                                        step="1"
+                                        value="100"
+                                    >
+                                </label>
+                            </div>
+                        </div>
+                    </details>
+                    <div class="toggle-row">
+                        <label class="toggle-item">
+                            <input id="live2d-mouse-follow-checkbox" type="checkbox" checked>
+                            <span data-i18n-key="console.mouseFollow">Live2D eye tracking</span>
+                        </label>
+                    </div>

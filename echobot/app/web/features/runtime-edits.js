@@ -32,6 +32,7 @@ export function createRuntimeEditsController(deps = {}) {
         if (!dirty) {
             return;
         }
+        if (globalThis.document?.documentElement?.dataset?.accountChanged === "true") return;
         event.preventDefault();
         event.returnValue = "";
     }

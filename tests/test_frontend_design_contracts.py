@@ -2,13 +2,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from echobot.app.console_template import assemble_console
+from locale_sources import locale_sources
+from css_imports import read_css_bundle
+
 
 WEB_ROOT = Path(__file__).resolve().parents[1] / "echobot" / "app" / "web"
-LOCALE_FILES = (
-    WEB_ROOT / "i18n" / "catalog-en.js",
-    WEB_ROOT / "i18n" / "catalog-zh-Hant.js",
-    WEB_ROOT / "i18n" / "catalog-zh-Hans.js",
-)
 
 
 def read_web_file(relative_path: str) -> str:
@@ -16,8 +15,8 @@ def read_web_file(relative_path: str) -> str:
 
 
 def test_console_labels_local_runtime_overrides_and_stage_application_in_all_locales() -> None:
-    console_html = read_web_file("index.html")
-    locale_sources = [path.read_text(encoding="utf-8") for path in LOCALE_FILES]
+    console_html = assemble_console(WEB_ROOT)
+    locales = locale_sources()
 
     required_keys = (
         "console.runtimeLocalOverride",
@@ -25,13 +24,13 @@ def test_console_labels_local_runtime_overrides_and_stage_application_in_all_loc
     )
     for key in required_keys:
         assert f'data-i18n-key="{key}"' in console_html
-        assert all(f'"{key}"' in source for source in locale_sources)
+        assert all(f'"{key}"' in source for source in locales)
 
 
 def test_tablet_portrait_uses_workspace_tabs_instead_of_a_long_stacked_console() -> None:
     responsive_css = read_web_file("styles/responsive.css")
     workspace_js = read_web_file("features/layout/mobile-workspace.js")
-    console_html = read_web_file("index.html")
+    console_html = assemble_console(WEB_ROOT)
 
     portrait_selector = 'html[data-layout-mode="tablet"]:not([data-viewport-orientation="landscape"])'
     assert portrait_selector in responsive_css
@@ -47,7 +46,7 @@ def test_stage_exposes_fullscreen_and_auto_hide_capable_controls() -> None:
     stage_html = read_web_file("stage.html")
     stage_app = read_web_file("stage-app.js")
     stage_menu = read_web_file("features/stage/menu.js")
-    stage_css = read_web_file("styles/shell-pages.css")
+    stage_css = read_css_bundle(WEB_ROOT / "styles", "shell-pages.css")
 
     assert 'id="stage-fullscreen-toggle"' in stage_html
     assert 'data-i18n-key="stage.fullscreen"' in stage_html
@@ -58,7 +57,7 @@ def test_stage_exposes_fullscreen_and_auto_hide_capable_controls() -> None:
 
 
 def test_console_model_and_voice_selectors_have_searchable_controls() -> None:
-    console_html = read_web_file("index.html")
+    console_html = assemble_console(WEB_ROOT)
     console_app = read_web_file("app.js")
     tts_options = read_web_file("features/tts/options.js")
 

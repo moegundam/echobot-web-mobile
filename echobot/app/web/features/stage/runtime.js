@@ -43,6 +43,7 @@ export function createStageRuntimeController({
     let stageContextRevision = "";
     let refreshTimerId = 0;
     let contextRequestToken = 0;
+    let passiveRefreshToken = 0;
 
     function setStatus(key) {
         onStatus(key);
@@ -328,12 +329,10 @@ export function createStageRuntimeController({
         if (refreshTimerId) {
             window.clearInterval(refreshTimerId);
         }
-        refreshTimerId = window.setInterval(() => {
-            void refreshStageContext({ reloadLive2D: true });
-        }, STAGE_CONTEXT_REFRESH_INTERVAL_MS);
+        refreshTimerId = window.setInterval(refreshVisibleStage, STAGE_CONTEXT_REFRESH_INTERVAL_MS);
         window.addEventListener("pagehide", stopStageContextRefresh, { once: true });
-        document.addEventListener("visibilitychange", handleVisibilityChange);
-        window.addEventListener("focus", handleWindowFocus);
+        document.addEventListener("visibilitychange", refreshVisibleStage);
+        window.addEventListener("focus", refreshVisibleStage);
     }
 
     function stopStageContextRefresh() {
@@ -341,18 +340,22 @@ export function createStageRuntimeController({
             window.clearInterval(refreshTimerId);
             refreshTimerId = 0;
         }
-        document.removeEventListener("visibilitychange", handleVisibilityChange);
-        window.removeEventListener("focus", handleWindowFocus);
+        document.removeEventListener("visibilitychange", refreshVisibleStage);
+        window.removeEventListener("focus", refreshVisibleStage);
     }
 
-    function handleVisibilityChange() {
-        if (!document.hidden) {
-            void refreshStageContext({ reloadLive2D: true });
+    // Focus and visibility often fire together. Only coalesce passive reads.
+    // Session switches and explicit revision events always supersede them.
+    async function refreshVisibleStage() {
+        if (document.hidden || (passiveRefreshToken && passiveRefreshToken === contextRequestToken)) return;
+        const pending = refreshStageContext({ reloadLive2D: true });
+        const token = contextRequestToken;
+        passiveRefreshToken = token;
+        try {
+            await pending;
+        } finally {
+            if (passiveRefreshToken === token) passiveRefreshToken = 0;
         }
-    }
-
-    function handleWindowFocus() {
-        void refreshStageContext({ reloadLive2D: true });
     }
 
     async function setActiveSessionName(value, options = {}) {

@@ -25,7 +25,7 @@ import { createRuntimeEditsController } from "./features/runtime-edits.js?v=sess
 import { createSessionsModule } from "./features/sessions.js?v=session-runtime-p1-3";
 import { createTtsModule } from "./features/tts.js?v=session-runtime-p1-3";
 import { initShellDisplayMode } from "./shell-display-mode.js?v=display-menu-1";
-import { initShellI18n } from "./shell-i18n.js?v=session-runtime-p1-3&uiux=3";
+import { initShellI18n } from "./shell-i18n.js?v=session-runtime-p1-3&uiux=3&scope=console";
 import {
     MODEL_PROFILE_UPDATE_STORAGE_KEY,
     activeModelProfileFromConfig,
@@ -264,14 +264,7 @@ async function initializePage() {
     addSystemMessage(i18n.t("console.status.connecting"));
 
     try {
-        const config = await requestJson("/api/web/config");
-        currentModelProfileScope = modelProfileScopeFromConfig(config);
-        const activeModelProfile = activeModelProfileFromConfig(config);
-        currentActiveModelProfile = activeModelProfile;
-        appState.config = config;
-        applyAccessContext(config, i18n.t);
-        applyModelProfileToLocalPreferences(activeModelProfile);
-        renderActiveModelProfile(activeModelProfile);
+        const config = await syncModelProfileFromServer();
         layout.applyRuntimeConfig(config.runtime);
         const activeLive2DConfig = live2d.applyConfigToUI(config);
 
@@ -317,16 +310,11 @@ async function syncModelProfileFromServer() {
     currentModelProfileScope = modelProfileScopeFromConfig(config);
     const activeModelProfile = activeModelProfileFromConfig(config);
     currentActiveModelProfile = activeModelProfile;
-    appState.config = {
-        ...(appState.config || {}),
-        ...config,
-    };
-    applyAccessContext(appState.config, i18n.t);
+    appState.config = config;
+    applyAccessContext(config, i18n.t);
     applyModelProfileToLocalPreferences(activeModelProfile);
     renderActiveModelProfile(activeModelProfile);
-    sessions.refreshSessionSettings?.();
-    await refreshConsoleControlsFromConfig(config);
-    return activeModelProfile;
+    return config;
 }
 
 async function refreshConsoleControlsFromConfig(config) {

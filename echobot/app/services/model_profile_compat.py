@@ -7,19 +7,28 @@ from typing import Any
 async def model_profiles_payload(runtime) -> dict[str, Any]:
     """Project canonical domain catalogs into the retired combined API shape."""
 
+    # These are independent, read-only catalog projections.  Each projection
+    # may cross a synchronous persistence boundary, so starting them together
+    # keeps the admin overview and search latency bounded by the slowest
+    # catalog instead of their combined latency.
+    llm_payload, voice_payload, live2d_payload = await asyncio.gather(
+        _legacy_payload_from_service(getattr(runtime, "llm_model_service", None)),
+        _legacy_payload_from_service(getattr(runtime, "voice_model_service", None)),
+        _legacy_payload_from_service(getattr(runtime, "live2d_model_service", None)),
+    )
     domain_projections = (
         (
-            await _legacy_payload_from_service(getattr(runtime, "llm_model_service", None)),
+            llm_payload,
             ("chat",),
             True,
         ),
         (
-            await _legacy_payload_from_service(getattr(runtime, "voice_model_service", None)),
+            voice_payload,
             ("tts", "asr"),
             False,
         ),
         (
-            await _legacy_payload_from_service(getattr(runtime, "live2d_model_service", None)),
+            live2d_payload,
             ("live2d",),
             False,
         ),

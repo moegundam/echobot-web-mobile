@@ -1,0 +1,13 @@
+{
+    "id": "/messenger",
+    "name": "EchoBot",
+    "short_name": "EchoBot",
+    "start_url": "/messenger",
+    "scope": "/",
+    "display": "standalone",
+    "theme_color": "#0f766e",
+    "background_color": "#f4f7f7",
+    "icons": [
+        { "src": "/web/assets/favicon.svg", "type": "image/svg+xml", "sizes": "any", "purpose": "any" }
+    ]
+}

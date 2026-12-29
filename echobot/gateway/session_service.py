@@ -11,7 +11,7 @@ from datetime import datetime
 from ..channels.types import ChannelAddress, DeliveryTarget
 from ..concurrency import AsyncReentrantLock
 from ..runtime.session_service import SessionLifecycleService
-from ..runtime.sessions import normalize_session_name
+from ..runtime.sessions import SessionInfo, normalize_session_name
 from ..session_metadata import ChannelBindingConflictError, matches_channel_binding
 from .delivery import DeliveryStore
 from .session_deletions import (
@@ -74,11 +74,45 @@ class GatewaySessionService:
         )
         return [item for item in sessions if item.name not in pending_names]
 
+    async def session_page(
+        self, *, query: str, mode: str, page: int, page_size: int,
+    ) -> tuple[list[SessionInfo], int, int]:
+        # Exclude pending deletions during the query so a hidden row cannot
+        # change the total, shift offsets or leave a gap in a page.
+        pending = set(await asyncio.to_thread(self._deletion_journal.pending_names))
+        return await self._session_service.session_page(
+            query=query, mode=mode, page=page, page_size=page_size, excluded=pending,
+        )
+
+    async def session_stamp(self, name: str) -> tuple[int, ...] | None:
+        normalized_name = normalize_session_name(name)
+        async with self._locked_session_names(normalized_name):
+            await self._ensure_session_available(normalized_name)
+            return await self._session_service.session_stamp(normalized_name)
+
     async def load_session(self, name: str):
         normalized_name = normalize_session_name(name)
         async with self._locked_session_names(normalized_name):
             await self._ensure_session_available(normalized_name)
             return await self._session_service.load_session(normalized_name)
+
+    async def history_index(self, name: str, prefix_count: int | None):
+        normalized_name = normalize_session_name(name)
+        async with self._locked_session_names(normalized_name):
+            await self._ensure_session_available(normalized_name)
+            reader = getattr(self._session_service, "history_index", None)
+            if reader is None:
+                return None
+            return await reader(normalized_name, prefix_count)
+
+    async def history_slice(self, name: str, start: int, end: int):
+        normalized_name = normalize_session_name(name)
+        async with self._locked_session_names(normalized_name):
+            await self._ensure_session_available(normalized_name)
+            reader = getattr(self._session_service, "history_slice", None)
+            if reader is None:
+                return None
+            return await reader(normalized_name, start, end)
 
     async def load_or_create_session(self, name: str):
         normalized_name = normalize_session_name(name)

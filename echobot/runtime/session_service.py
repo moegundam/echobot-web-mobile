@@ -31,8 +31,36 @@ class SessionLifecycleService:
     async def list_sessions(self) -> list[SessionInfo]:
         return await asyncio.to_thread(self._session_store.list_sessions)
 
+    async def session_page(
+        self, *, query: str, mode: str, page: int, page_size: int, excluded: set[str],
+    ) -> tuple[list[SessionInfo], int, int]:
+        return await asyncio.to_thread(
+            self._session_store.session_page, query=query, mode=mode, page=page,
+            page_size=page_size, excluded=excluded,
+        )
+
+    async def session_stamp(self, name: str) -> tuple[int, ...] | None:
+        stamp = getattr(self._session_store, "session_stamp", None)
+        if not stamp:
+            return None
+        deleted, generation = await self._session_deletion_state(name)
+        value = await asyncio.to_thread(stamp, name)
+        return None if deleted or value is None else (generation, *value)
+
     async def load_session(self, name: str) -> ChatSession:
         return await asyncio.to_thread(self._session_store.load_session, name)
+
+    async def history_index(self, name: str, prefix_count: int | None):
+        read = getattr(self._session_store, "history_index", None)
+        if read is None:
+            return None
+        return await asyncio.to_thread(read, name, prefix_count)
+
+    async def history_slice(self, name: str, start: int, end: int):
+        read = getattr(self._session_store, "history_slice", None)
+        if not read:
+            return None
+        return await asyncio.to_thread(read, name, start, end)
 
     async def load_or_create_session(self, name: str) -> ChatSession:
         session = await asyncio.to_thread(

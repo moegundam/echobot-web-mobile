@@ -1,4 +1,4 @@
-import { initShellI18n } from "./shell-i18n.js?v=language-menu-1&uiux=2";
+import { initShellI18n } from "./shell-i18n.js?v=language-menu-1&uiux=2&scope=system";
 import { initShellDisplayMode } from "./shell-display-mode.js?v=session-centered-2";
 import { initShellSessionLinks } from "./shell-session-links.js?v=site-public-6";
 import { initShellAccessContext } from "./shell-access.js?v=rbac-nav-1";

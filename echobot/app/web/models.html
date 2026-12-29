@@ -2,9 +2,10 @@
 <html lang="en">
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
     <title data-i18n-key="models.pageTitle">EchoBot</title>
     <link rel="stylesheet" href="/web/assets/styles/shell-pages.css?v=ux-audit-1&uiux=2">
+    <link rel="stylesheet" href="/web/assets/styles/admin-workspace.css?v=p9">
 </head>
 <body class="admin-page models-page" data-page-title-key="models.pageTitle">
     <main id="models-root" class="admin-root models-root">
@@ -30,6 +31,51 @@
             <a href="/admin/guide" data-i18n-key="admin.guide">Operation Guide</a>
             <a href="/admin/openwebui" data-i18n-key="admin.openwebui">Open WebUI Bridge</a>
         </nav>
+        <section class="local-diagnostics model-profile-form" aria-labelledby="local-title">
+            <div class="model-profile-form-header">
+                <h2 id="local-title" data-i18n-key="local.title">Local model service</h2>
+                <button id="local-refresh" type="button" data-i18n-key="local.refresh">Read catalog</button>
+            </div>
+            <p id="local-status" role="status" data-i18n-key="local.hint">Check the private service without generating text.</p>
+            <div id="local-controls" hidden>
+                <label>
+                    <span data-i18n-key="models.model">Model</span>
+                    <select id="local-model"></select>
+                </label>
+                <p id="local-details"></p>
+                <div class="model-profile-actions">
+                    <button id="local-info" type="button" data-i18n-key="local.info" hidden>Read capabilities</button>
+                    <button id="local-copy" type="button" data-i18n-key="local.copy">Copy model ID</button>
+                    <button id="local-probe" type="button" data-i18n-key="local.probe" disabled>Measure inference</button>
+                </div>
+                <p id="local-result" role="status"></p>
+            </div>
+        </section>
+        <details class="model-profile-form" id="model-monitor">
+            <summary data-i18n-key="meter.title">GB10 inference and context</summary>
+            <p data-i18n-key="meter.scope"></p>
+            <button type="button" id="metrics-refresh" data-i18n-key="admin.healthRefresh">Refresh</button>
+            <output id="metrics-summary"></output>
+            <table>
+                <thead><tr><th data-i18n-key="meter.item">Metric</th><th data-i18n-key="meter.n">Samples</th><th>P50</th><th>P95</th></tr></thead>
+                <tbody id="metrics-body"></tbody>
+            </table>
+            <h3 data-i18n-key="meter.budget">Session estimate</h3>
+            <p data-i18n-key="meter.hint"></p>
+            <form id="budget-form" class="model-profile-field-grid">
+                <label><span data-i18n-key="sessions.name">Session</span>
+                    <input name="session_name" id="budget-session" maxlength="100" required>
+                </label>
+                <label><span data-i18n-key="meter.limit">Limit</span>
+                    <input name="context_window" id="budget-window" type="number" min="256" max="262144" value="8192" required>
+                </label>
+                <label><span data-i18n-key="meter.reserve">Reserve</span>
+                    <input name="reserve" id="budget-reserve" type="number" min="0" max="65536" value="1024" required>
+                </label>
+                <button id="budget-calculate" type="submit" data-i18n-key="meter.run">Estimate</button>
+            </form>
+            <output id="budget-result"></output>
+        </details>
         <section class="models-layout" aria-label="Model profile editor" data-i18n-aria-label-key="models.editorAria">
             <aside class="model-profile-sidebar">
                 <button id="model-profile-create" class="model-profile-create" type="button" data-i18n-key="models.create">Add profile</button>
@@ -39,13 +85,18 @@
                 <div class="model-profile-form-header">
                     <div>
                         <h2 id="model-profile-title">Model profile</h2>
-                        <p id="model-profile-status" data-i18n-key="models.loading">loading...</p>
+                        <p id="model-profile-status" data-i18n-key="models.loading" role="status">loading...</p>
                     </div>
                     <div class="model-profile-actions">
                         <button id="model-profile-save" class="model-profile-save" type="submit" data-i18n-key="models.save">Save</button>
                         <button id="model-profile-smoke" type="button" data-i18n-key="models.smokeTest">Test connection</button>
-                        <button id="model-profile-activate" class="model-profile-activate" type="button" data-i18n-key="models.activate">Activate</button>
-                        <button id="model-profile-delete" class="model-profile-delete" type="button" data-i18n-key="models.delete">Delete</button>
+                        <details id="model-profile-secondary-actions" class="profile-secondary-actions">
+                            <summary data-i18n-key="work.more">More</summary>
+                            <div class="profile-secondary-menu">
+                                <button id="model-profile-activate" class="model-profile-activate" type="button" data-i18n-key="models.activate">Activate</button>
+                                <button id="model-profile-delete" class="model-profile-delete" type="button" data-i18n-key="models.delete">Delete</button>
+                            </div>
+                        </details>
                     </div>
                 </div>
                 <label>
@@ -61,30 +112,35 @@
                         </label>
                         <label>
                             <span data-i18n-key="models.model">Model</span>
-                            <input id="model-chat-model" type="text" autocomplete="off">
+                            <input id="model-chat-model" aria-describedby="model-profile-status" type="text" autocomplete="off">
                         </label>
                         <label>
                             <span data-i18n-key="models.baseUrl">Base URL</span>
                             <input id="model-chat-base-url" type="url" autocomplete="off">
                         </label>
-                        <label>
-                            <span data-i18n-key="models.apiKey">API key</span>
-                            <input id="model-chat-api-key" type="password" autocomplete="off" data-i18n-placeholder-key="models.apiKeyPlaceholder">
-                            <small id="model-chat-api-key-status"></small>
-                        </label>
-                        <label class="model-profile-checkbox">
-                            <input id="model-chat-clear-api-key" type="checkbox">
-                            <span data-i18n-key="models.clearApiKey">Clear saved key</span>
-                        </label>
-                        <label>
-                            <span data-i18n-key="models.temperature">Temperature</span>
-                            <input id="model-chat-temperature" type="number" min="0" max="2" step="0.1">
-                        </label>
-                        <label>
-                            <span data-i18n-key="models.maxTokens">Max tokens</span>
-                            <input id="model-chat-max-tokens" type="number" min="1" step="1">
-                        </label>
                     </div>
+                    <details id="model-profile-advanced" class="model-profile-advanced">
+                        <summary data-i18n-key="models.advancedSettings">Advanced settings</summary>
+                        <div class="model-profile-field-grid">
+                            <label>
+                                <span data-i18n-key="models.apiKey">API key</span>
+                                <input id="model-chat-api-key" type="password" autocomplete="off" data-i18n-placeholder-key="models.apiKeyPlaceholder">
+                                <small id="model-chat-api-key-status"></small>
+                            </label>
+                            <label class="model-profile-checkbox">
+                                <input id="model-chat-clear-api-key" type="checkbox">
+                                <span data-i18n-key="models.clearApiKey">Clear saved key</span>
+                            </label>
+                            <label>
+                                <span data-i18n-key="models.temperature">Temperature</span>
+                                <input id="model-chat-temperature" type="number" min="0" max="2" step="0.1">
+                            </label>
+                            <label>
+                                <span data-i18n-key="models.maxTokens">Max tokens</span>
+                                <input id="model-chat-max-tokens" type="number" min="1" step="1">
+                            </label>
+                        </div>
+                    </details>
                 </section>
             </form>
         </section>

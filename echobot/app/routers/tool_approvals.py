@@ -46,12 +46,17 @@ async def list_tool_approvals(
     limit: int = Query(default=100, ge=1, le=200),
     runtime=Depends(get_app_runtime),
 ) -> ToolApprovalsResponse:
-    approvals = await runtime.chat_service.list_tool_approvals(
-        owner_user_id=runtime.context.owner_user_id,
-        session_name=session_name,
-        status=status,
-        limit=limit,
-    )
+    try:
+        approvals = await runtime.chat_service.list_tool_approvals(
+            owner_user_id=runtime.context.owner_user_id,
+            session_name=session_name,
+            status=status,
+            limit=limit,
+        )
+    except RuntimeError as exc:
+        if "unavailable" not in str(exc).lower():
+            raise
+        raise HTTPException(status_code=503, detail="Tool approvals are unavailable") from exc
     return ToolApprovalsResponse(
         approvals=[
             tool_approval_model_from_request(approval)

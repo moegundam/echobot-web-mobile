@@ -2,9 +2,11 @@
 <html lang="en">
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
     <title data-i18n-key="characters.pageTitle">EchoBot</title>
     <link rel="stylesheet" href="/web/assets/styles/shell-pages.css?v=ux-audit-1&uiux=2">
+    <link rel="stylesheet" href="/web/assets/styles/admin-workspace.css?v=p9">
+    <link rel="stylesheet" href="/web/assets/styles/character-workspace.css?v=p10">
 </head>
 <body class="admin-page characters-page" data-page-title-key="characters.pageTitle">
     <main id="characters-root" class="admin-root characters-root">
@@ -30,6 +32,148 @@
             <a href="/admin/guide" data-i18n-key="admin.guide">Operation Guide</a>
             <a href="/admin/openwebui" data-i18n-key="admin.openwebui">Open WebUI Bridge</a>
         </nav>
+        <section class="models-layout" aria-label="Character profile editor" data-i18n-aria-label-key="characters.editorAria">
+            <aside class="model-profile-sidebar">
+                <button id="character-profile-create" class="model-profile-create" type="button" data-i18n-key="characters.create">Add character</button>
+                <div id="character-profile-list" class="model-profile-list"></div>
+            </aside>
+            <form id="character-profile-form" class="model-profile-form">
+                <div class="model-profile-form-header">
+                    <div>
+                        <h2 id="character-profile-title">Character profile</h2>
+                        <p id="character-profile-status" data-i18n-key="characters.loading">loading...</p>
+                    </div>
+                    <div class="model-profile-actions">
+                        <button id="character-profile-save" class="model-profile-save" type="submit" data-i18n-key="characters.save">Save</button>
+                        <details id="character-profile-secondary-actions" class="profile-secondary-actions">
+                            <summary data-i18n-key="work.more">More</summary>
+                            <div class="profile-secondary-menu">
+                                <button id="draft-copy" type="button" disabled data-i18n-key="draft.copy">Duplicate</button>
+                                <button id="character-profile-export" type="button" data-i18n-key="characters.exportPackage">Export JSON</button>
+                                <button id="character-profile-delete" class="model-profile-delete" type="button" data-i18n-key="characters.delete">Delete</button>
+                            </div>
+                        </details>
+                    </div>
+                </div>
+                <div id="character-tabs" role="tablist" data-i18n-aria-label-key="characters.editorAria">
+                    <button id="tab-basic" type="button" role="tab" aria-controls="pane-basic" data-i18n-key="editor.basic"></button>
+                    <button id="tab-persona" type="button" role="tab" aria-controls="pane-persona" data-i18n-key="editor.persona"></button>
+                    <button id="tab-bindings" type="button" role="tab" aria-controls="pane-bindings" data-i18n-key="editor.bind"></button>
+                    <button id="tab-visual" type="button" role="tab" aria-controls="pane-visual" data-i18n-key="admin.live2d"></button>
+                    <button id="tab-tests" type="button" role="tab" aria-controls="pane-tests" data-i18n-key="editor.lab"></button>
+                </div>
+                <div id="pane-basic" role="tabpanel" aria-labelledby="tab-basic">
+                    <div class="model-profile-field-grid">
+                        <label>
+                            <span data-i18n-key="characters.name">Character name</span>
+                            <input id="character-name" type="text" maxlength="80" autocomplete="off" data-i18n-placeholder-key="characters.namePlaceholder">
+                        </label>
+                        <label>
+                            <span data-i18n-key="characters.defaultChannelType">Default channel type</span>
+                            <select id="character-default-channel-type"></select>
+                        </label>
+                        <label>
+                            <span data-i18n-key="characters.defaultChannelIntegration">Default channel integration</span>
+                            <select id="character-default-channel-integration"></select>
+                        </label>
+                    </div>
+                </div>
+                <div id="pane-persona" role="tabpanel" aria-labelledby="tab-persona">
+                    <section class="model-profile-section">
+                        <h3 data-i18n-key="characters.prompt">Role prompt</h3>
+                        <textarea id="character-prompt" rows="14" data-i18n-placeholder-key="characters.promptPlaceholder"></textarea>
+                    </section>
+                </div>
+                <div id="pane-bindings" role="tabpanel" aria-labelledby="tab-bindings">
+                    <div class="model-profile-field-grid">
+                        <label>
+                            <span data-i18n-key="characters.modelProfile">Model profile</span>
+                            <select id="character-model-profile"></select>
+                        </label>
+                        <label>
+                            <span data-i18n-key="characters.llmModel">LLM profile</span>
+                            <select id="character-llm-model"></select>
+                        </label>
+                        <label>
+                            <span data-i18n-key="characters.voiceProfile">Voice profile</span>
+                            <select id="character-voice-profile"></select>
+                        </label>
+                    </div>
+                    <p class="model-profile-help-text" data-i18n-key="characters.bindingHelp">
+                        Pick a base profile for the whole character, then override LLM, voice, or Live2D only when needed. The default channel is applied when creating a new Session from this character.
+                    </p>
+                    <section class="model-profile-section">
+                        <h3 data-i18n-key="characters.effectiveProfile">Effective profile</h3>
+                        <div id="character-effective-summary" class="model-role-bindings"></div>
+                    </section>
+                </div>
+                <div id="pane-visual" role="tabpanel" aria-labelledby="tab-visual">
+                    <div class="model-profile-field-grid">
+                        <label>
+                            <span data-i18n-key="characters.live2dProfile">Live2D profile</span>
+                            <select id="character-live2d-profile"></select>
+                        </label>
+                    </div>
+                    <section class="model-profile-section character-emotion-map-section">
+                        <div class="character-emotion-map-header">
+                            <div>
+                                <h3 data-i18n-key="characters.emotionMapTitle">Stage emotion map</h3>
+                                <p data-i18n-key="characters.emotionMapDescription">Map character emotions to Live2D expressions and motions.</p>
+                            </div>
+                            <button id="character-emotion-map-add" type="button" data-i18n-key="characters.emotionMapAdd">Add emotion</button>
+                        </div>
+                        <div id="character-emotion-map" class="character-emotion-map"></div>
+                        <datalist id="character-expression-options"></datalist>
+                        <datalist id="character-motion-options"></datalist>
+                    </section>
+                </div>
+                <div id="pane-tests" role="tabpanel" aria-labelledby="tab-tests">
+                    <section class="model-profile-section editor-lab">
+                        <h3 data-i18n-key="editor.lab">Test and versions</h3>
+                        <p data-i18n-key="editor.labHelp"></p>
+                        <label>
+                            <span data-i18n-key="editor.ask">Test message</span>
+                            <textarea id="trial-message" rows="3" maxlength="8192" autocomplete="off"></textarea>
+                        </label>
+                        <button type="button" id="trial-run" class="character-preview-primary" data-i18n-key="editor.try">Send one test</button>
+                        <p role="status" id="trial-result"></p>
+                        <h3 data-i18n-key="editor.versions">Saved versions</h3>
+                        <p data-i18n-key="editor.scope"></p>
+                        <button type="button" id="version-save" data-i18n-key="editor.snapshot">Snapshot saved character</button>
+                        <select id="version-select" data-i18n-aria-label-key="editor.versions"></select>
+                        <button type="button" id="version-load" data-i18n-key="draft.restore">Restore to draft</button>
+                        <p role="status" id="version-result"></p>
+                    </section>
+                    <section class="character-check">
+                        <h3 data-i18n-key="draft.preview">Draft settings</h3>
+                        <ul id="draft-sources"></ul>
+                        <p class="model-profile-help-text" data-i18n-key="draft.scope">Session overrides take precedence on Stage.</p>
+                        <p id="draft-changes" aria-live="polite"></p>
+                        <details id="draft-comparison" hidden>
+                            <summary data-i18n-key="draft.compare">Compare prompts</summary>
+                            <strong data-i18n-key="draft.before">Saved prompt</strong>
+                            <pre id="draft-before"></pre>
+                            <strong data-i18n-key="draft.after">Draft prompt</strong>
+                            <pre id="draft-after"></pre>
+                        </details>
+                        <div class="model-profile-actions">
+                            <button id="draft-check" type="button" data-i18n-key="draft.check">Check bindings</button>
+                            <button id="draft-model" type="button" data-i18n-key="draft.model">Test matching local model</button>
+                            <button id="draft-voice" type="button" data-i18n-key="draft.voice">Listen to sample</button>
+                        </div>
+                        <p id="draft-result" role="status"></p>
+                        <audio controls id="draft-audio" hidden></audio>
+                        <div id="draft-sessions"></div>
+                        <div id="draft-undo" hidden>
+                            <label><span data-i18n-key="draft.undo">Earlier versions in this tab</span>
+                                <select id="draft-versions"></select>
+                            </label>
+                            <button id="draft-restore" type="button" data-i18n-key="draft.restore">Restore to draft</button>
+                        </div>
+                    </section>
+                </div>
+            </form>
+        </section>
         <details id="character-package-import" class="model-profile-section character-package-import">
             <summary class="character-package-summary">
                 <div>
@@ -57,78 +201,6 @@
                 </div>
             </div>
         </details>
-        <section class="models-layout" aria-label="Character profile editor" data-i18n-aria-label-key="characters.editorAria">
-            <aside class="model-profile-sidebar">
-                <button id="character-profile-create" class="model-profile-create" type="button" data-i18n-key="characters.create">Add character</button>
-                <div id="character-profile-list" class="model-profile-list"></div>
-            </aside>
-            <form id="character-profile-form" class="model-profile-form">
-                <div class="model-profile-form-header">
-                    <div>
-                        <h2 id="character-profile-title">Character profile</h2>
-                        <p id="character-profile-status" data-i18n-key="characters.loading">loading...</p>
-                    </div>
-                    <div class="model-profile-actions">
-                        <button id="character-profile-save" class="model-profile-save" type="submit" data-i18n-key="characters.save">Save</button>
-                        <button id="character-profile-export" type="button" data-i18n-key="characters.exportPackage">Export JSON</button>
-                        <button id="character-profile-delete" class="model-profile-delete" type="button" data-i18n-key="characters.delete">Delete</button>
-                    </div>
-                </div>
-                <div class="model-profile-field-grid">
-                    <label>
-                        <span data-i18n-key="characters.name">Character name</span>
-                        <input id="character-name" type="text" maxlength="80" autocomplete="off" data-i18n-placeholder-key="characters.namePlaceholder">
-                    </label>
-                    <label>
-                        <span data-i18n-key="characters.modelProfile">Model profile</span>
-                        <select id="character-model-profile"></select>
-                    </label>
-                    <label>
-                        <span data-i18n-key="characters.llmModel">LLM profile</span>
-                        <select id="character-llm-model"></select>
-                    </label>
-                    <label>
-                        <span data-i18n-key="characters.voiceProfile">Voice profile</span>
-                        <select id="character-voice-profile"></select>
-                    </label>
-                    <label>
-                        <span data-i18n-key="characters.live2dProfile">Live2D profile</span>
-                        <select id="character-live2d-profile"></select>
-                    </label>
-                    <label>
-                        <span data-i18n-key="characters.defaultChannelType">Default channel type</span>
-                        <select id="character-default-channel-type"></select>
-                    </label>
-                    <label>
-                        <span data-i18n-key="characters.defaultChannelIntegration">Default channel integration</span>
-                        <select id="character-default-channel-integration"></select>
-                    </label>
-                </div>
-                <p class="model-profile-help-text" data-i18n-key="characters.bindingHelp">
-                    Pick a base profile for the whole character, then override LLM, voice, or Live2D only when needed. The default channel is applied when creating a new Session from this character.
-                </p>
-                <section class="model-profile-section">
-                    <h3 data-i18n-key="characters.prompt">Role prompt</h3>
-                    <textarea id="character-prompt" rows="14" data-i18n-placeholder-key="characters.promptPlaceholder"></textarea>
-                </section>
-                <section class="model-profile-section character-emotion-map-section">
-                    <div class="character-emotion-map-header">
-                        <div>
-                            <h3 data-i18n-key="characters.emotionMapTitle">Stage emotion map</h3>
-                            <p data-i18n-key="characters.emotionMapDescription">Map character emotions to Live2D expressions and motions.</p>
-                        </div>
-                        <button id="character-emotion-map-add" type="button" data-i18n-key="characters.emotionMapAdd">Add emotion</button>
-                    </div>
-                    <div id="character-emotion-map" class="character-emotion-map"></div>
-                    <datalist id="character-expression-options"></datalist>
-                    <datalist id="character-motion-options"></datalist>
-                </section>
-                <section class="model-profile-section">
-                    <h3 data-i18n-key="characters.effectiveProfile">Effective profile</h3>
-                    <div id="character-effective-summary" class="model-role-bindings"></div>
-                </section>
-            </form>
-        </section>
     </main>
     <script type="module" src="/web/assets/shell-admin-navigation.js?v=uiux-2"></script>
     <script type="module" src="/web/assets/characters-app.js?v=language-menu-1&uiux=2"></script>

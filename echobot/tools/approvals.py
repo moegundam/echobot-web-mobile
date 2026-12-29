@@ -142,6 +142,31 @@ class ApprovalRequestStore:
             normalized_user_id,
         )
 
+    async def pending_count(self, *, user_id: str) -> int:
+        """Inspect live requests without creating a store or changing approval state."""
+        owner = str(user_id or "").strip()
+        if not owner:
+            raise ValueError("user_id is required")
+        return await asyncio.to_thread(self._pending_count_sync, owner)
+
+    def _pending_count_sync(self, owner: str) -> int:
+        if self._path is None:
+            if not self._initialized:
+                return 0
+            connection = self._connect()
+        else:
+            if not self._path.exists():
+                return 0
+            connection = sqlite3.connect(self._path.resolve().as_uri() + "?mode=ro", uri=True)
+        try:
+            return connection.execute(
+                "SELECT COUNT(*) FROM approval_requests "
+                "WHERE user_id = ? AND status = 'pending' AND expires_at > ?",
+                (owner, _datetime_text(self._now())),
+            ).fetchone()[0]
+        finally:
+            connection.close()
+
     async def list_requests(
         self,
         *,

@@ -2,9 +2,11 @@
 <html lang="en">
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
     <title data-i18n-key="sessions.pageTitle">EchoBot</title>
     <link rel="stylesheet" href="/web/assets/styles/shell-pages.css?v=ux-audit-1&uiux=2">
+    <link rel="stylesheet" href="/web/assets/styles/admin-workspace.css?v=p9">
+    <link rel="stylesheet" href="/web/assets/styles/phone-workspaces.css?v=p9">
 </head>
 <body class="admin-page sessions-page" data-page-title-key="sessions.pageTitle">
     <main id="sessions-root" class="admin-root sessions-root">
@@ -36,13 +38,14 @@
             <div class="session-admin-header">
                 <div>
                     <h2 data-i18n-key="sessions.management">Session Management</h2>
-                    <p id="sessions-status" data-i18n-key="sessions.loading">Loading sessions...</p>
+                    <p id="sessions-status" role="status" data-i18n-key="sessions.loading">Loading sessions...</p>
                 </div>
                 <div class="session-admin-actions">
+                    <button id="sessions-new" type="button" aria-controls="sessions-create-form" aria-expanded="false" data-i18n-key="work.new">New session</button>
                     <button id="sessions-refresh" type="button" data-i18n-key="sessions.refresh">Refresh</button>
                 </div>
             </div>
-            <form id="sessions-create-form" class="session-create-form">
+            <form id="sessions-create-form" class="session-create-form" hidden>
                 <div class="model-profile-field-grid">
                     <label>
                         <span data-i18n-key="sessions.name">Session name</span>
@@ -52,23 +55,28 @@
                         <span data-i18n-key="sessions.character">Character</span>
                         <select id="sessions-create-character"></select>
                     </label>
-                    <label>
-                        <span data-i18n-key="sessions.routeMode">Route mode</span>
-                        <select id="sessions-create-route-mode">
-                            <option value="chat_only" data-i18n-key="console.routeChatOnly">Chat only</option>
-                            <option value="auto" data-i18n-key="console.routeAuto">Auto decision</option>
-                            <option value="force_agent" data-i18n-key="console.routeForceAgent">Force Agent</option>
-                        </select>
-                    </label>
-                    <label>
-                        <span data-i18n-key="sessions.channelType">Channel type</span>
-                        <select id="sessions-create-channel-type"></select>
-                    </label>
-                    <label>
-                        <span data-i18n-key="sessions.channelIntegration">Channel integration</span>
-                        <select id="sessions-create-channel-integration"></select>
-                    </label>
                 </div>
+                <details id="sessions-create-advanced" class="session-create-advanced">
+                    <summary data-i18n-key="sessions.advancedOptions">Advanced options</summary>
+                    <div class="model-profile-field-grid">
+                        <label>
+                            <span data-i18n-key="sessions.routeMode">Route mode</span>
+                            <select id="sessions-create-route-mode">
+                                <option value="chat_only" data-i18n-key="console.routeChatOnly">Chat only</option>
+                                <option value="auto" data-i18n-key="console.routeAuto">Auto decision</option>
+                                <option value="force_agent" data-i18n-key="console.routeForceAgent">Force Agent</option>
+                            </select>
+                        </label>
+                        <label>
+                            <span data-i18n-key="sessions.channelType">Channel type</span>
+                            <select id="sessions-create-channel-type"></select>
+                        </label>
+                        <label>
+                            <span data-i18n-key="sessions.channelIntegration">Channel integration</span>
+                            <select id="sessions-create-channel-integration"></select>
+                        </label>
+                    </div>
+                </details>
                 <button id="sessions-create" type="submit" data-i18n-key="sessions.create">Create session</button>
             </form>
             <form id="sessions-edit-form" class="session-create-form session-edit-form" hidden>
@@ -105,6 +113,26 @@
                     <button id="sessions-edit-cancel" type="button" data-i18n-key="console.cancel">Cancel</button>
                 </div>
             </form>
+            <div class="session-browser" id="sessions-browser">
+                <label>
+                    <span data-i18n-key="sessions.search">Search sessions, characters or channels</span>
+                    <input id="sessions-search" type="search" autocomplete="off" maxlength="100" aria-controls="sessions-list">
+                </label>
+                <label>
+                    <span data-i18n-key="sessions.routeMode">Route mode</span>
+                    <select id="sessions-filter" aria-controls="sessions-list">
+                        <option value="" data-i18n-key="sessions.allModes">All modes</option>
+                        <option value="chat_only" data-i18n-key="console.routeChatOnly">Chat only</option>
+                        <option value="auto" data-i18n-key="console.routeAuto">Auto decision</option>
+                        <option value="force_agent" data-i18n-key="console.routeForceAgent">Force Agent</option>
+                    </select>
+                </label>
+                <div class="session-admin-actions">
+                    <button type="button" id="sessions-prev" aria-controls="sessions-list" data-i18n-key="sessions.prev">Previous</button>
+                    <button type="button" id="sessions-next" aria-controls="sessions-list" data-i18n-key="sessions.next">Next</button>
+                </div>
+                <output id="sessions-range" aria-live="polite"></output>
+            </div>
             <div id="sessions-list" class="session-admin-list"></div>
         </section>
     </main>

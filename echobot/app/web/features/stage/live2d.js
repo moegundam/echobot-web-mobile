@@ -1,9 +1,12 @@
+import { watchStageSize } from "./frame-updates.js";
+import { createExpressionDefinitionLoader } from "./expression-loader.js";
 import {
     readJson,
     removeStoredValue,
     writeJson,
 } from "../../core/storage.js?v=stage-view-1";
 import { responseToError } from "../../modules/api.js";
+import { ensureLive2DEngine } from "../../modules/live2d-engine.js";
 import { fetchStageWebConfig } from "./api.js";
 
 
@@ -12,6 +15,41 @@ const STAGE_LIVE2D_VIEW_STORAGE_PREFIX = "echobot.stage.live2d.view";
 const STAGE_LIVE2D_ZOOM_MIN = 0.45;
 const STAGE_LIVE2D_ZOOM_MAX = 2.6;
 const STAGE_LIVE2D_PAN_LIMIT_FACTOR = 0.85;
+
+
+// Speech updates this writer once per animation frame. Resolve configuration once
+// per model so that the render loop only performs the required core writes.
+export function createMouthParameterWriter({
+    coreModel,
+    lipSyncParameterIds,
+    mouthFormParameterId,
+}) {
+    const lipSyncIds = Array.isArray(lipSyncParameterIds) && lipSyncParameterIds.length > 0
+        ? [...lipSyncParameterIds]
+        : DEFAULT_LIP_SYNC_IDS;
+    const formParameterId = String(mouthFormParameterId || "").trim();
+
+    return {
+        coreModel,
+        write(value) {
+            for (const parameterId of lipSyncIds) {
+                try {
+                    coreModel.setParameterValueById(parameterId, value);
+                } catch (error) {
+                    console.warn(`Failed to update Live2D mouth parameter ${parameterId}`, error);
+                }
+            }
+            if (!formParameterId) {
+                return;
+            }
+            try {
+                coreModel.setParameterValueById(formParameterId, 0);
+            } catch (error) {
+                console.warn("Failed to reset Live2D mouth form parameter", error);
+            }
+        },
+    };
+}
 
 
 export function createStageLive2DController({
@@ -27,6 +65,7 @@ export function createStageLive2DController({
     let live2dApp = null;
     let live2dModel = null;
     let live2dConfig = null;
+    let mouthParameterWriter = null;
     let live2dLoadPromise = null;
     let stageLive2DBaseScale = 1;
     let stageLive2DZoom = 1;
@@ -34,8 +73,16 @@ export function createStageLive2DController({
     let stageLive2DOffsetY = 0;
     let activeStageExpressionDefinition = null;
     let stageExpressionHook = null;
+    let stageExpressionRequestToken = 0;
+    let stopWatchingSize;
     let live2dReloadToken = 0;
-    const expressionDataCache = new Map();
+    let renderMode = "full";
+    let fullRenderFps = null;
+    const expressionDefinitions = createExpressionDefinitionLoader(async url => {
+        const response = await fetch(url, { cache: "no-store" });
+        if (!response.ok) throw await responseToError(response);
+        return await response.json();
+    });
 
     function getConfig() {
         return live2dConfig;
@@ -54,6 +101,10 @@ export function createStageLive2DController({
         }
 
         const contextConfig = getContextLive2DConfig();
+        if (renderMode === "text") {
+            markLive2DUnavailable("stage.fallback.subtitleMode");
+            return;
+        }
         let config = null;
         try {
             config = await fetchStageWebConfig();
@@ -65,6 +116,7 @@ export function createStageLive2DController({
             }
         }
 
+        if (renderMode === "text") return;
         live2dConfig = normalizeLive2DConfig(
             resolveStageLive2DConfig(contextConfig, config && config.live2d),
             contextConfig ? "session" : "web-config",
@@ -83,6 +135,13 @@ export function createStageLive2DController({
             return;
         }
 
+        try {
+            await ensureLive2DEngine();
+        } catch (error) {
+            console.warn("Unable to load Live2D engine", error);
+            markLive2DUnavailable("stage.fallback.webglUnavailable");
+            return;
+        }
         const live2dReadiness = canUsePixiLive2D();
         if (!live2dReadiness.ready) {
             markLive2DUnavailable(live2dReadiness.messageKey);
@@ -91,10 +150,25 @@ export function createStageLive2DController({
 
         try {
             await withPixiInitializationGuard(async () => {
-                live2dApp = await createPixiApplication(canvasHost);
-                live2dModel = await window.PIXI.live2d.Live2DModel.from(modelUrl, {
+                const app = await createPixiApplication(canvasHost);
+                if (renderMode === "text") {
+                    app.destroy(true, {children:true});
+                    markLive2DUnavailable("stage.fallback.subtitleMode");
+                    return;
+                }
+                live2dApp = app;
+                fullRenderFps = null;
+                applyRenderRate();
+                setVisibility(document.hidden);
+                const model = await window.PIXI.live2d.Live2DModel.from(modelUrl, {
                     autoInteract: false,
                 });
+                if (live2dApp !== app || renderMode === "text") {
+                    model.destroy?.();
+                    return;
+                }
+                live2dModel = model;
+                mouthParameterWriter = null;
                 if (live2dModel.anchor && typeof live2dModel.anchor.set === "function") {
                     live2dModel.anchor.set(0.5, 0.5);
                 }
@@ -103,7 +177,7 @@ export function createStageLive2DController({
                 live2dApp.stage.addChild(live2dModel);
                 attachStageExpressionHook(live2dModel);
                 fitLive2DModel();
-                window.addEventListener("resize", fitLive2DModel);
+                stopWatchingSize = watchStageSize(canvasHost, fitLive2DModel);
                 updateStageZoomControls();
                 canvasHost.dataset.live2d = "ready";
                 canvasHost.dataset.live2dSource = live2dConfig.source;
@@ -169,26 +243,14 @@ export function createStageLive2DController({
             return;
         }
 
-        const lipSyncIds = Array.isArray(live2dConfig && live2dConfig.lip_sync_parameter_ids)
-            && live2dConfig.lip_sync_parameter_ids.length > 0
-            ? live2dConfig.lip_sync_parameter_ids
-            : DEFAULT_LIP_SYNC_IDS;
-
-        lipSyncIds.forEach((parameterId) => {
-            try {
-                coreModel.setParameterValueById(parameterId, value);
-            } catch (error) {
-                console.warn(`Failed to update Live2D mouth parameter ${parameterId}`, error);
-            }
-        });
-
-        if (live2dConfig && live2dConfig.mouth_form_parameter_id) {
-            try {
-                coreModel.setParameterValueById(live2dConfig.mouth_form_parameter_id, 0);
-            } catch (error) {
-                console.warn("Failed to reset Live2D mouth form parameter", error);
-            }
+        if (!mouthParameterWriter || mouthParameterWriter.coreModel !== coreModel) {
+            mouthParameterWriter = createMouthParameterWriter({
+                coreModel,
+                lipSyncParameterIds: live2dConfig && live2dConfig.lip_sync_parameter_ids,
+                mouthFormParameterId: live2dConfig && live2dConfig.mouth_form_parameter_id,
+            });
         }
+        mouthParameterWriter.write(value);
     }
 
     function canAdjustZoom() {
@@ -377,9 +439,14 @@ export function createStageLive2DController({
         if (!expressionItem || !live2dModel) {
             return;
         }
+        const requestToken = ++stageExpressionRequestToken;
+        const model = live2dModel;
 
         try {
             const expressionDefinition = await loadStageExpressionDefinition(expressionItem);
+            if (requestToken !== stageExpressionRequestToken || model !== live2dModel) {
+                return;
+            }
             activeStageExpressionDefinition = expressionDefinition;
             applyActiveStageExpression();
         } catch (error) {
@@ -472,40 +539,7 @@ export function createStageLive2DController({
     }
 
     async function loadStageExpressionDefinition(expressionItem) {
-        if (expressionDataCache.has(expressionItem.url)) {
-            return expressionDataCache.get(expressionItem.url);
-        }
-
-        const response = await fetch(expressionItem.url, { cache: "no-store" });
-        if (!response.ok) {
-            throw await responseToError(response);
-        }
-
-        const payload = await response.json();
-        const parameters = Array.isArray(payload && payload.Parameters)
-            ? payload.Parameters
-                .filter((item) => item && typeof item === "object")
-                .map((item) => ({
-                    id: String(item.Id || ""),
-                    value: typeof item.Value === "number" ? item.Value : 0,
-                    blend: normalizeExpressionBlend(item.Blend),
-                }))
-                .filter((item) => item.id)
-            : [];
-        const expressionDefinition = { parameters };
-        expressionDataCache.set(expressionItem.url, expressionDefinition);
-        return expressionDefinition;
-    }
-
-    function normalizeExpressionBlend(blend) {
-        const normalizedBlend = String(blend || "").trim().toLowerCase();
-        if (normalizedBlend === "add") {
-            return "Add";
-        }
-        if (normalizedBlend === "multiply") {
-            return "Multiply";
-        }
-        return "Set";
+        return await expressionDefinitions.load(expressionItem.url);
     }
 
     function attachStageExpressionHook(model) {
@@ -657,7 +691,8 @@ export function createStageLive2DController({
         let app;
         if (typeof window.PIXI.Application === "function") {
             app = new window.PIXI.Application({
-                resizeTo: host,
+                width: Math.max(1, host.clientWidth),
+                height: Math.max(1, host.clientHeight),
                 autoStart: true,
                 backgroundAlpha: 0,
                 antialias: true,
@@ -668,7 +703,8 @@ export function createStageLive2DController({
 
         if (typeof app.init === "function") {
             await app.init({
-                resizeTo: host,
+                width: Math.max(1, host.clientWidth),
+                height: Math.max(1, host.clientHeight),
                 autoStart: true,
                 backgroundAlpha: 0,
                 antialias: true,
@@ -683,11 +719,15 @@ export function createStageLive2DController({
     }
 
     function destroyLive2DApp() {
-        window.removeEventListener("resize", fitLive2DModel);
+        stageExpressionRequestToken += 1;
+        stopWatchingSize?.();
+        stopWatchingSize = null;
+        expressionDefinitions.clear();
         applyMouthValue(0);
         detachStageExpressionHook();
         activeStageExpressionDefinition = null;
         live2dModel = null;
+        mouthParameterWriter = null;
         stageLive2DBaseScale = 1;
         canvasHost?.classList.remove("is-stage-dragging");
         if (live2dApp && typeof live2dApp.destroy === "function") {
@@ -703,6 +743,35 @@ export function createStageLive2DController({
         }
         live2dApp = null;
         updateStageZoomControls();
+    }
+
+    function setRenderMode(nextMode, { initial = false } = {}) {
+        const mode = ["full", "energy", "text"].includes(nextMode) ? nextMode : "full";
+        const previous = renderMode;
+        renderMode = mode;
+        canvasHost?.setAttribute("data-stage-render-mode", mode);
+        if (initial || previous === mode) return;
+        if (mode === "text") {
+            markLive2DUnavailable("stage.fallback.subtitleMode");
+        } else if (previous === "text") {
+            void reloadFromContext();
+        } else {
+            applyRenderRate();
+        }
+    }
+
+    function setVisibility(hidden) {
+        const ticker = live2dApp && live2dApp.ticker;
+        if (!ticker) return;
+        if (hidden && typeof ticker.stop === "function") ticker.stop();
+        if (!hidden && renderMode !== "text" && typeof ticker.start === "function") ticker.start();
+    }
+
+    function applyRenderRate() {
+        const ticker = live2dApp && live2dApp.ticker;
+        if (!ticker) return;
+        if (fullRenderFps === null) fullRenderFps = Number(ticker.maxFPS || 0);
+        ticker.maxFPS = renderMode === "energy" ? 24 : fullRenderFps;
     }
 
     function fitLive2DModel() {
@@ -864,6 +933,8 @@ export function createStageLive2DController({
         reloadFromContext,
         resetZoom,
         setOffsets,
+        setRenderMode,
+        setVisibility,
         setZoom,
     };
 }

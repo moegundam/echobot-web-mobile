@@ -7,6 +7,7 @@ from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 from threading import RLock
+from collections.abc import Iterator
 from typing import Any
 
 from .models import (
@@ -70,7 +71,6 @@ CREATE TABLE IF NOT EXISTS memory_audit (
 CREATE INDEX IF NOT EXISTS idx_memory_audit_target
     ON memory_audit(owner_user_id, memory_id, created_at DESC);
 """
-
 
 class SQLiteMemoryRepository:
     def __init__(self, path: str | Path) -> None:
@@ -199,27 +199,68 @@ class SQLiteMemoryRepository:
         active_at: datetime,
         limit: int = 1000,
     ) -> list[MemoryEntry]:
+        return list(self.iter_search_candidates(
+            owner_user_id=owner_user_id,
+            scopes=scopes,
+            active_at=active_at,
+            batch_size=limit,
+            max_entries=limit,
+        ))
+
+    def iter_search_candidates(
+        self,
+        *,
+        owner_user_id: str,
+        scopes: list[tuple[str, str]],
+        active_at: datetime,
+        batch_size: int = 500,
+        max_entries: int | None = None,
+    ) -> Iterator[MemoryEntry]:
+        """Yield all active accepted candidates in bounded database batches."""
         if not scopes:
-            return []
+            return
         scope_clauses = []
         values: list[Any] = [owner_user_id, _datetime_to_text(active_at)]
         for scope_kind, scope_key in scopes:
             scope_clauses.append("(scope_kind = ? AND scope_key = ?)")
             values.extend([scope_kind, scope_key])
-        values.append(max(1, min(int(limit), 1000)))
-        query = f"""
-            SELECT * FROM memory_entries
-            WHERE owner_user_id = ?
-              AND review_status = 'accepted'
-              AND deleted_at IS NULL
-              AND (expires_at IS NULL OR expires_at > ?)
-              AND ({' OR '.join(scope_clauses)})
-            ORDER BY updated_at DESC, memory_id ASC
-            LIMIT ?
-        """
-        with self._lock:
-            rows = self._connection.execute(query, values).fetchall()
-        return [_entry_from_row(row) for row in rows]
+        batch_limit = max(1, min(int(batch_size), 1000))
+        remaining = None if max_entries is None else max(0, int(max_entries))
+        cursor_updated: str | None = None
+        cursor_id: str | None = None
+        base_values = tuple(values)
+        while remaining is None or remaining > 0:
+            page_limit = batch_limit if remaining is None else min(batch_limit, remaining)
+            cursor_clause = ""
+            page_values = list(base_values)
+            if cursor_updated is not None and cursor_id is not None:
+                cursor_clause = """
+                AND (updated_at < ? OR (updated_at = ? AND memory_id > ?))
+                """
+                page_values.extend([cursor_updated, cursor_updated, cursor_id])
+            page_values.append(page_limit)
+            sql = f"""
+                SELECT * FROM memory_entries
+                WHERE owner_user_id = ?
+                  AND review_status = 'accepted'
+                  AND deleted_at IS NULL
+                  AND (expires_at IS NULL OR expires_at > ?)
+                  AND ({' OR '.join(scope_clauses)})
+                  {cursor_clause}
+                ORDER BY updated_at DESC, memory_id ASC
+                LIMIT ?
+            """
+            with self._lock:
+                rows = self._connection.execute(sql, page_values).fetchall()
+            if not rows:
+                return
+            for row in rows:
+                entry = _entry_from_row(row)
+                yield entry
+                if remaining is not None:
+                    remaining -= 1
+            cursor_updated = str(rows[-1]["updated_at"])
+            cursor_id = str(rows[-1]["memory_id"])
 
     def update(
         self,

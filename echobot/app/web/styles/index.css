@@ -4,3 +4,55 @@
 @import "./messages.css?v=site-public-6";
 @import "./composer.css?v=site-public-6";
 @import "./responsive.css?v=display-menu-1&uiux=4";
+
+/* Keep model art and the selected stage background independent of the UI theme. */
+@media (prefers-color-scheme: dark) {
+    :root {
+        color-scheme: dark;
+        --bg: #121a1e;
+        --bg-deep: #0d1518;
+        --panel: #1b282d;
+        --panel-strong: #23363c;
+        --line: #4a626b;
+        --text: #eef7f6;
+        --muted: #b8c9ce;
+        --success: #83e6d5;
+        --danger: #ffafaa;
+        --warning: #ffcd85;
+        --scrollbar-track: var(--bg);
+        --scrollbar-thumb: #769198;
+        --scrollbar-thumb-strong: #97b2bc;
+    }
+    .model-profile-badge, .console-command-group, .console-language-switcher .shell-language-menu,
+    .console-display-mode-switcher .shell-display-mode-menu, .stage-message, .live2d-drawer,
+    .settings-panel, .settings-panel-body, .console-advanced-overrides-panel,
+    .console-advanced-overrides-body, .session-sidebar, .role-sidebar, .conversation-panel,
+    .stage-background-panel, .runtime-panel, .stage-effects-panel, .role-preview, .role-editor,
+    .cron-panel, .heartbeat-panel, .composer, .window-file-drop-card, .agent-trace-panel,
+    .messages-header, .message-image-dialog,
+    html[data-layout-mode][data-viewport-orientation] .console-mobile-workspace-tabs {
+        background: var(--panel);
+    }
+    .model-profile-search, .model-profile-select, .console-nav-button, .live2d-drawer-tab,
+    .console-language-switcher .shell-language-select, .console-display-mode-switcher .shell-display-mode-select,
+    .settings-summary, .console-control-link, .session-runtime-scope, .session-card, .session-empty,
+    .session-card-action, .field input[readonly], .stage-background-transform-panel, .live2d-control-section,
+    .live2d-control-empty, .live2d-control-card, .live2d-note-input:disabled, .role-model-profile-card,
+    .cron-job, .composer textarea:disabled, .composer-file-chip, .composer-file-remove, .composer-image-chip,
+    .composer-status-banner, .ghost-button, .agent-trace-count, .agent-trace-event, .message-assistant,
+    .message-system .message-text, .message-status, .message-text-markdown .message-markdown-table-wrap,
+    .message-file-card, .message-image-link {
+        background: var(--panel-strong);
+        border-color: var(--line);
+    }
+    .status-ready, .cron-badge-enabled, .cron-badge-ok { color: var(--success); }
+    .status-error, .session-card-action-danger, .cron-badge-error, .cron-job-error,
+    .ghost-button-danger, .stop-agent-button.is-active { color: var(--danger); }
+    .live2d-drawer-tab.is-active, .eyebrow, .section-title, .message-text-markdown a,
+    .record-button, .status-busy, .field-label-with-value output, .cron-badge-running,
+    :is(.console-control-link,.console-nav-button,.role-model-profile-link,.model-profile-manage-link):is(:hover,:focus-visible) {
+        color: #ffb58f;
+    }
+    :focus-visible { outline: 2px solid var(--success); outline-offset: 2px; }
+    ::placeholder { color: var(--muted); }
+}

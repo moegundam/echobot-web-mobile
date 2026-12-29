@@ -9,6 +9,7 @@ export function createStageEventController({
     playTts,
 }) {
     let stageEventSource = null;
+    const receivedEventIds = new Set();
 
     function close() {
         if (stageEventSource) {
@@ -47,6 +48,7 @@ export function createStageEventController({
                 return;
             }
             const payload = parseStageEvent(event);
+            if (alreadyReceived(payload.eventId)) return;
             appendSubtitle(payload.text);
         });
         source.addEventListener("subtitle", (event) => {
@@ -54,6 +56,7 @@ export function createStageEventController({
                 return;
             }
             const payload = parseStageEvent(event);
+            if (alreadyReceived(payload.eventId)) return;
             applyVisualState(payload);
             setSubtitle(payload.text);
             announceSubtitle(payload.text);
@@ -63,6 +66,7 @@ export function createStageEventController({
                 return;
             }
             const payload = parseStageEvent(event);
+            if (alreadyReceived(payload.eventId)) return;
             applyVisualState(payload);
             setSubtitle(payload.text);
             announceSubtitle(payload.text);
@@ -73,6 +77,7 @@ export function createStageEventController({
                 return;
             }
             const payload = parseStageEvent(event);
+            if (alreadyReceived(payload.eventId)) return;
             applyVisualState(payload);
         });
         source.addEventListener("runtime_context_changed", (event) => {
@@ -80,11 +85,19 @@ export function createStageEventController({
                 return;
             }
             const payload = parseStageEvent(event);
+            if (alreadyReceived(payload.eventId)) return;
             void refreshStageContext({
                 reloadLive2D: true,
                 expectedRevision: payload.revision,
             });
         });
+    }
+
+    function alreadyReceived(eventId) {
+        if (!eventId || receivedEventIds.has(eventId)) return Boolean(eventId);
+        receivedEventIds.add(eventId);
+        if (receivedEventIds.size > 256) receivedEventIds.delete(receivedEventIds.values().next().value);
+        return false;
     }
 
     return {
@@ -101,6 +114,7 @@ function parseStageEvent(event) {
             ? payload.metadata
             : {};
         return {
+            eventId: String(payload.event_id || event.lastEventId || ""),
             text: String(payload.text || ""),
             emotion: String(payload.emotion || metadata.emotion || ""),
             expression: String(payload.expression || metadata.expression || ""),

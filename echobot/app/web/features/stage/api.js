@@ -1,3 +1,4 @@
+import { viewFetch } from "../../modules/private-view.js";
 import { requestJson, responseToError, withSessionQuery } from "../../modules/api.js";
 
 
@@ -17,7 +18,7 @@ export async function fetchStageWebConfig() {
 
 
 export async function synthesizeStageTts(requestBody, options = {}) {
-    const response = await fetch(withSessionQuery(
+    const response = await viewFetch(withSessionQuery(
         "/api/web/tts",
         options.sessionName,
     ), {

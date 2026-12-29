@@ -1,3 +1,5 @@
+import { stageDelivery } from "./stage-delivery.js";
+
 const DEFAULT_STAGE_DIRECTIVE_PATTERN = /^\s*\[(emotion|expression|motion)\s*[:=]\s*([^\]\r\n]{1,256})\]\s*/i;
 
 export function createMessengerMessageController({
@@ -27,11 +29,17 @@ export function createMessengerMessageController({
         if (getBusy()) {
             return;
         }
+        if (globalThis.navigator?.onLine === false) {
+            setStatus("messenger.status.offline");
+            return;
+        }
         setBusy(true);
         const attachmentUploadPromise = getAttachmentUploadPromise();
         if (attachmentUploadPromise) {
             await attachmentUploadPromise;
         }
+        const superseded = () => abortController.signal.aborted || sendToken !== getSendToken();
+        if (superseded()) return;
         const attachments = [...getPendingAttachments()];
         const prompt = promptWithUrl(
             String((input && input.value) || "").trim(),
@@ -60,8 +68,16 @@ export function createMessengerMessageController({
         let assistantText = "";
         setStatus("messenger.status.streaming");
 
+        const stage = stageDelivery({
+            signal: abortController.signal,
+            current: () => sendToken === getSendToken() && sessionName === selectedSessionName(),
+            start: (_, signal) => publishStageStreamStart(sessionName, signal),
+            delta: (text, signal) => publishStageDelta(sessionName, text, signal),
+            final: (message, signal) => publishStageFinal(sessionName, message, signal),
+        });
         try {
-            await publishStageStreamStart(sessionName);
+            await stage.begin();
+            if (superseded()) return;
             await streamChat(
                 {
                     prompt: messagePrompt,
@@ -78,7 +94,8 @@ export function createMessengerMessageController({
                 {
                     onChunk: async (delta) => {
                         if (
-                            sendToken !== getSendToken()
+                            abortController.signal.aborted
+                            || sendToken !== getSendToken()
                             || sessionName !== selectedSessionName()
                         ) {
                             return;
@@ -87,11 +104,12 @@ export function createMessengerMessageController({
                         scrollMessagesIfNearBottom(() => {
                             assistantNode.textContent = assistantText;
                         });
-                        await publishStageDelta(sessionName, delta);
+                        await stage.write(delta);
                     },
                     onDone: async (event) => {
                         if (
-                            sendToken !== getSendToken()
+                            abortController.signal.aborted
+                            || sendToken !== getSendToken()
                             || sessionName !== selectedSessionName()
                         ) {
                             return;
@@ -104,21 +122,25 @@ export function createMessengerMessageController({
                         scrollMessagesIfNearBottom(() => {
                             assistantNode.textContent = stageMessage.text;
                         });
-                        await publishStageFinal(sessionName, stageMessage);
+                        await stage.finish(stageMessage);
                     },
                 },
                 abortController.signal,
             );
-            setStatus("messenger.status.ready");
+            if (!abortController.signal.aborted) setStatus("messenger.status.ready");
         } catch (error) {
-            if (abortController.signal.aborted) {
+            if (superseded() || sessionName !== selectedSessionName()) return;
+            if (error.status >= 400 && error.status < 500) {
+                assistantNode.textContent = `${i18n.t("messenger.errorPrefix")}：${error.message || error}`;
+                setStatus("messenger.status.error");
                 return;
             }
-            console.error(error);
-            assistantNode.textContent = `${i18n.t("messenger.errorPrefix")}：${error.message || error}`;
-            setStatus("messenger.status.error");
+            // No final response. Keep any text already received without replaying the POST.
+            assistantNode.textContent = [assistantText, i18n.t("messenger.deliveryUnknown")].filter(Boolean).join("\n\n");
+            setStatus("messenger.status.unconfirmed");
         } finally {
-            setBusy(false);
+            stage.cancel();
+            if (sendToken === getSendToken()) setBusy(false);
         }
     }
 

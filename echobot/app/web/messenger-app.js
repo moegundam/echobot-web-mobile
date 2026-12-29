@@ -1,4 +1,5 @@
-import { initShellI18n } from "./shell-i18n.js?v=session-runtime-p1-3&uiux=2";
+import "./modules/install-app.js";
+import { initShellI18n } from "./shell-i18n.js?v=session-runtime-p1-3&uiux=2&scope=messenger";
 import { initShellDisplayMode } from "./shell-display-mode.js?v=session-centered-2";
 import { initShellAccessContext } from "./shell-access.js?v=rbac-nav-1";
 import {
@@ -26,6 +27,8 @@ import {
 import {
     createMessengerSessionController,
 } from "./features/messenger/session-runtime.js?v=messenger-modular-1&session-fallback=1";
+import { bindMessengerLifecycle } from "./features/messenger/lifecycle.js?v=mobile-stage-1";
+import { createMessengerHistoryController } from "./features/messenger/history.js?v=mobile-history-1";
 import {
     requestChatStream,
     requestJson,
@@ -35,8 +38,10 @@ import {
 const form = document.getElementById("messenger-form");
 const input = document.getElementById("messenger-input");
 const sendButton = document.getElementById("messenger-send");
+const stopButton = document.getElementById("messenger-stop");
 const messagesElement = document.getElementById("messenger-messages");
 const emptyStateElement = document.getElementById("messenger-empty-state");
+const loadOlderButton = document.getElementById("messenger-load-older");
 const sessionInput = document.getElementById("messenger-session");
 const sessionSelect = document.getElementById("messenger-session-select");
 const statusElement = document.getElementById("messenger-status");
@@ -70,15 +75,29 @@ let messengerBusy = false;
 let attachmentUploadPromise = null;
 let messengerSendToken = 0;
 let activeChatAbortController = null;
+let setupNavigation = null;
 
 const i18n = initShellI18n({
     onChange: () => {
         refreshLocalizedMessengerText();
         displayMode.refresh();
+        setupNavigation?.refresh();
     },
 });
 const displayMode = initShellDisplayMode({ t: i18n.t });
-void initShellAccessContext({ t: i18n.t });
+void initShellAccessContext({
+    t: i18n.t,
+    onResolved: (access) => {
+        if (access.can_manage_admin && new URLSearchParams(location.search).get("setup") === "1") {
+            void import("./modules/admin-workspace.js")
+                .then(({ initSetupNavigation }) => setupNavigation = initSetupNavigation({
+                    step: 4,
+                    t: i18n.t,
+                    container: document.querySelector(".messenger-header"),
+                }));
+        }
+    },
+});
 initShellSessionLinks();
 
 function setStatus(key) {
@@ -89,29 +108,15 @@ function setStatus(key) {
 }
 
 function setBusy(isBusy) {
-    if (sendButton) {
-        sendButton.disabled = isBusy;
+    for (const control of [sendButton, input, fileInput, fileButton, urlInput, sessionSelect, sessionInput]) {
+        if (control) control.disabled = isBusy;
     }
-    if (input) {
-        input.disabled = isBusy;
-    }
-    if (fileInput) {
-        fileInput.disabled = isBusy;
-    }
-    if (fileButton) {
-        fileButton.disabled = isBusy;
-    }
-    if (urlInput) {
-        urlInput.disabled = isBusy;
+    if (stopButton) {
+        stopButton.hidden = !isBusy;
+        stopButton.disabled = !isBusy;
     }
     if (recordButton) {
         recordButton.disabled = isBusy && !microphoneController.isRecording();
-    }
-    if (sessionSelect) {
-        sessionSelect.disabled = isBusy;
-    }
-    if (sessionInput) {
-        sessionInput.disabled = isBusy;
     }
 }
 
@@ -126,6 +131,7 @@ const messageRenderer = createMessengerMessageRenderer({
     messageRoleLabel,
     scrollThreshold: MESSAGE_SCROLL_THRESHOLD_PX,
 });
+const historyController = createMessengerHistoryController({ loadButton: loadOlderButton, requestJson, renderer: messageRenderer, appendMessage });
 
 const attachmentController = createMessengerAttachmentController({
     fileInput,
@@ -169,6 +175,7 @@ const sessionController = createMessengerSessionController({
     onRuntimeContextChanged: (context) => {
         messengerRuntimeContext = context;
     },
+    onSessionSelected: (sessionName) => { void historyController.load(sessionName); },
 });
 
 const messageController = createMessengerMessageController({
@@ -197,7 +204,7 @@ const messageController = createMessengerMessageController({
     streamChat,
 });
 
-initMessengerSessionControls();
+sessionController.init();
 microphoneController.bindLifecycle();
 refreshLocalizedMessengerText();
 
@@ -227,32 +234,32 @@ recordButton?.addEventListener("click", () => {
     microphoneController.toggleRecording();
 });
 
-window.addEventListener("pagehide", () => {
-    messengerSendToken += 1;
-    activeChatAbortController?.abort();
+function stopActiveMessage() {
+    messengerSendToken += 1; activeChatAbortController?.abort();
     activeChatAbortController = null;
+    setStatus("messenger.status.ready"); setMessengerBusy(false);
+}
+
+function leaveMessenger() {
+    messengerSendToken += 1; activeChatAbortController?.abort();
+    activeChatAbortController = null;
+}
+
+bindMessengerLifecycle({
+    stopButton, stop: stopActiveMessage, leave: leaveMessenger,
+    hasDraft: () => input?.value || urlInput?.value || pendingAttachments.length || attachmentUploadPromise,
+    sync: () => {
+        if (!messengerBusy) { void loadSessions(); void loadMessengerRuntimeContext(selectedSessionName()); }
+    },
 });
 
-function initMessengerSessionControls() {
-    sessionController.init();
-}
+function selectedSessionName() { return sessionController.selectedSessionName(); }
 
-function selectedSessionName() {
-    return sessionController.selectedSessionName();
-}
+function currentSessionName() { return sessionController.currentSessionName(); }
 
-function currentSessionName() {
-    return sessionController.currentSessionName();
-}
+function loadSessions() { return sessionController.loadSessions(); }
 
-function loadSessions() {
-    return sessionController.loadSessions();
-}
-
-function loadMessengerRuntimeContext(nextSessionName) {
-    messengerRuntimeContextRequestToken += 1;
-    return sessionController.loadMessengerRuntimeContext(nextSessionName);
-}
+function loadMessengerRuntimeContext(nextSessionName) { messengerRuntimeContextRequestToken += 1; return sessionController.loadMessengerRuntimeContext(nextSessionName); }
 
 function activeRouteMode(sessionName) {
     return sessionController.activeRouteMode(sessionName);
@@ -284,12 +291,10 @@ async function submitMessage() {
     }
 }
 
-function promptWithUrl(rawPrompt) {
-    return promptWithUrlModule(
+function promptWithUrl(rawPrompt) { return promptWithUrlModule(
         rawPrompt,
         String((urlInput && urlInput.value) || "").trim(),
-    );
-}
+    ); }
 
 async function uploadSelectedFiles() {
     return attachmentController.uploadSelectedFiles(
@@ -300,9 +305,7 @@ async function uploadSelectedFiles() {
     );
 }
 
-async function uploadMessengerAttachment(file) {
-    return attachmentController.uploadMessengerAttachment(file);
-}
+async function uploadMessengerAttachment(file) { return attachmentController.uploadMessengerAttachment(file); }
 
 function updateFileSelectionSummary() {
     attachmentController.updateFileSelectionSummary();
@@ -317,13 +320,9 @@ function renderPendingAttachments() {
     );
 }
 
-function createSpeechRecognition() {
-    return microphoneController.createSpeechRecognition();
-}
+function createSpeechRecognition() { return microphoneController.createSpeechRecognition(); }
 
-function speechRecognitionErrorStatusKey(errorCode) {
-    return microphoneController.speechRecognitionErrorStatusKey(errorCode);
-}
+function speechRecognitionErrorStatusKey(errorCode) { return microphoneController.speechRecognitionErrorStatusKey(errorCode); }
 
 function isMessagesNearBottom(element = messagesElement) {
     return messageRenderer.isMessagesNearBottom(element);
@@ -366,9 +365,7 @@ function messengerRequestLanguagePayload() {
     return { response_language: i18n.language };
 }
 
-function extractStageDirectives(text) {
-    return extractStageDirectivesModule(text, stageDirectivePattern);
-}
+function extractStageDirectives(text) { return extractStageDirectivesModule(text, stageDirectivePattern); }
 
 async function streamChat(payload, handlers, signal) {
     return await requestChatStream(payload, handlers, {
@@ -378,10 +375,10 @@ async function streamChat(payload, handlers, signal) {
         streamEndedMessage: i18n.t("messenger.error.streamEnded"),
     });
 }
-
-async function publishStageEvent(kind, sessionName, text, metadata = {}, state = {}) {
+async function publishStageEvent(kind, sessionName, text, metadata = {}, state = {}, signal) {
     try {
         await requestJson("/api/stage/events", {
+            signal,
             method: "POST",
             body: JSON.stringify({
                 kind,
@@ -396,24 +393,24 @@ async function publishStageEvent(kind, sessionName, text, metadata = {}, state =
             }),
         });
     } catch (error) {
-        console.warn("Unable to publish stage event", error);
+        if (!signal?.aborted) console.warn("Unable to publish stage event", error);
     }
 }
 
-async function publishStageStreamStart(sessionName) {
+async function publishStageStreamStart(sessionName, signal) {
     await publishStageEvent("subtitle", sessionName, "", {
         reason: "assistant_stream_start",
-    });
+    }, {}, signal);
 }
 
-async function publishStageDelta(sessionName, delta) {
-    await publishStageEvent("assistant_delta", sessionName, delta);
+async function publishStageDelta(sessionName, delta, signal) {
+    await publishStageEvent("assistant_delta", sessionName, delta, {}, {}, signal);
 }
 
-async function publishStageFinal(sessionName, stageMessage) {
+async function publishStageFinal(sessionName, stageMessage, signal) {
     await publishStageEvent("assistant_final", sessionName, stageMessage.text, {}, {
         emotion: stageMessage.emotion,
         expression: stageMessage.expression,
         motion: stageMessage.motion,
-    });
+    }, signal);
 }

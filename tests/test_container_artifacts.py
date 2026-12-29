@@ -8,6 +8,23 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def test_container_installs_locked_wheels_without_bootstrapping_pip() -> None:
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    base, stages = dockerfile.split("FROM python-base AS builder", 1)
+    builder, rest = stages.split("FROM python-base AS runtime-assets", 1)
+    runtime = rest.split("FROM python-base AS runtime\n", 1)[1]
+
+    # The distribution's ensurepip fails before it reads the lock file.
+    assert "python3.12 -m venv --without-pip /opt/venv" in base
+    assert "uv pip install" in builder
+    assert "--require-hashes" in builder and "--only-binary=:all:" in builder
+    assert "--python /opt/venv/bin/python" in builder
+    assert "-r requirements.txt" in builder
+    assert "uv pip check" in builder
+    assert "COPY --from=builder /opt/venv /opt/venv" in runtime
+    assert "apk add --no-cache uv" not in base + runtime
+
+
 def test_dockerfile_uses_hardened_runtime_defaults() -> None:
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
 
@@ -65,7 +82,7 @@ def test_compose_places_the_app_behind_a_loopback_ingress() -> None:
     ]["test"][-1]
     assert ingress["image"] == (
         "cgr.dev/chainguard/nginx@"
-        "sha256:28bbae890f8266882e75a83ab6a1472d276d2d014a8eeb63d1d2e6d6093b5ed4"
+        "sha256:7cf40cf269df4e9368fa683b2d3a428d6fda4c456274100d25887c1d2b57a8d6"
     )
     assert ingress["ports"] == ["127.0.0.1:${ECHOBOT_HOST_PORT:-8080}:8080"]
     assert ingress["user"] == "65532:65532"

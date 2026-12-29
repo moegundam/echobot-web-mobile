@@ -1,3 +1,5 @@
+import { storedSessionName } from "../../shell-session-links.js?v=site-public-6";
+import { viewFetch } from "../../modules/private-view.js";
 import { DOM } from "../../core/dom.js";
 import { appState, live2dState } from "../../core/store.js";
 import {
@@ -40,7 +42,7 @@ export function createLive2DConfigController(deps) {
 
     function applyConfigToUI(config) {
         const rememberedSessionName = String(
-            window.localStorage.getItem("echobot.web.session") || config.session_name,
+            storedSessionName() || config.session_name,
         ).trim() || config.session_name;
         const live2dModelOptions = resolveLive2DModelOptions(config.live2d);
         const currentLive2DConfig = resolveInitialLive2DConfig(config.live2d, live2dModelOptions);
@@ -195,7 +197,7 @@ export function createLive2DConfigController(deps) {
                 formData.append("relative_paths", item.relativePath);
             });
 
-            const response = await fetch("/api/web/live2d", {
+            const response = await viewFetch("/api/web/live2d", {
                 method: "POST",
                 body: formData,
             });

@@ -1,0 +1,102 @@
+                            <div class="console-control-section-heading">
+                                <div>
+                                    <p class="section-title" data-i18n-key="console.groupModelRouting">Model / Voice / Routing</p>
+                                    <span class="muted-text" data-i18n-key="console.groupModelRoutingHelp">Model profiles, speech providers, and session route mode.</span>
+                                </div>
+                                <a class="console-control-link" href="/admin/models" data-admin-only hidden data-i18n-key="admin.modelProfiles">LLM Models</a>
+                            </div>
+                            <div class="field-grid">
+                                <label class="field">
+                                    <span data-i18n-key="console.ttsProvider">TTS provider</span>
+                                    <select id="tts-provider-select"></select>
+                                </label>
+                                <div class="field voice-search-field">
+                                    <label for="voice-search" data-i18n-key="console.voiceSelect">TTS voice</label>
+                                    <input
+                                        id="voice-search"
+                                        type="search"
+                                        autocomplete="off"
+                                        aria-controls="voice-select"
+                                        data-i18n-placeholder-key="console.voiceSearch"
+                                        placeholder="Search by voice, language, or region"
+                                    >
+                                    <label class="sr-only" for="voice-select" data-i18n-key="console.voiceSearchResults">Voice search results</label>
+                                    <select id="voice-select"></select>
+                                    <output id="voice-search-status" class="muted-text voice-search-status" aria-live="polite"></output>
+                                </div>
+                                <label class="field" data-admin-only hidden>
+                                    <span data-i18n-key="console.asrProvider">ASR provider</span>
+                                    <select id="asr-provider-select"></select>
+                                </label>
+                                <label class="field field-span-full">
+                                    <span data-i18n-key="console.routeMode">Route mode</span>
+                                    <select id="route-mode-select">
+                                        <option value="auto" data-agent-route hidden disabled data-i18n-key="console.routeAuto">Auto decision</option>
+                                        <option value="chat_only" data-i18n-key="console.routeChatOnly">Chat only</option>
+                                        <option value="force_agent" data-agent-route hidden disabled data-i18n-key="console.routeForceAgent">Force Agent</option>
+                                    </select>
+                                </label>
+                                <div class="toggle-row field-span-full">
+                                    <label class="toggle-item">
+                                        <input id="session-privacy-mode-checkbox" type="checkbox">
+                                        <span data-i18n-key="console.privacyMode">Privacy mode (local-only)</span>
+                                    </label>
+                                </div>
+                            </div>
+                    <div class="console-control-section-heading">
+                        <div>
+                            <p class="section-title" data-i18n-key="console.groupRuntimeJobs">Runtime / Jobs</p>
+                            <span class="muted-text" data-i18n-key="console.groupRuntimeJobsHelp">Agent permissions, scheduled jobs, and heartbeat work.</span>
+                        </div>
+                    </div>
+                    <details id="runtime-panel" class="stage-background-panel runtime-panel" data-admin-only hidden>
+                        <summary class="stage-background-header">
+                            <div class="stage-background-header-main">
+                                <p class="section-title" data-i18n-key="console.runtimeConfig">Runtime Config</p>
+                            </div>
+                        </summary>
+                        <div class="stage-background-panel-body">
+                            <div class="stage-background-actions runtime-panel-actions">
+                                <button
+                                    id="runtime-reset-button"
+                                    class="ghost-button ghost-button-compact"
+                                    type="button"
+                                >
+                                    <span data-i18n-key="console.restoreDefault">Restore default</span>
+                                </button>
+                            </div>
+                            <div class="field-grid">
+                                <label class="field field-span-full">
+                                    <span data-i18n-key="console.shellSafetyMode">Shell safety mode</span>
+                                    <select id="shell-safety-mode-select">
+                                        <option value="danger-full-access" data-i18n-key="console.shellSafetyFullAccess">Full access</option>
+                                        <option value="workspace-write" data-i18n-key="console.shellSafetyWorkspaceWrite">Workspace write</option>
+                                        <option value="read-only" data-i18n-key="console.shellSafetyReadOnly">Read only</option>
+                                    </select>
+                                </label>
+                            </div>
+                            <p class="muted-text runtime-scope-note" data-i18n-key="console.runtimeScopeHelp">
+                                These runtime overrides are global for this EchoBot runtime, not only the selected session.
+                            </p>
+                            <div class="toggle-row">
+                                <label class="toggle-item">
+                                    <input id="delegated-ack-checkbox" type="checkbox" checked>
+                                    <span data-i18n-key="console.delegatedAck">Send notice before background tasks</span>
+                                </label>
+                                <label class="toggle-item">
+                                    <input id="file-write-enabled-checkbox" type="checkbox" checked>
+                                    <span data-i18n-key="console.fileWriteEnabled">Allow Agent to write workspace files</span>
+                                </label>
+                            </div>
+                            <div class="toggle-row">
+                                <label class="toggle-item">
+                                    <input id="cron-mutation-enabled-checkbox" type="checkbox" checked>
+                                    <span data-i18n-key="console.cronMutationEnabled">Allow Agent to modify CRON jobs</span>
+                                </label>
+                                <label class="toggle-item">
+                                    <input id="web-private-network-enabled-checkbox" type="checkbox">
+                                    <span data-i18n-key="console.privateNetworkEnabled">Allow Agent to access private networks</span>
+                                </label>
+                            </div>
+                        </div>
+                    </details>

@@ -1,4 +1,7 @@
-import { initShellI18n } from "./shell-i18n.js?v=language-menu-1&uiux=2";
+import { initModelMonitor } from "./features/model-monitor.js";
+import { createPageStatus } from "./modules/page-status.js";
+import { initLocalModels } from "./features/local-models.js";
+import { initShellI18n } from "./shell-i18n.js?v=language-menu-1&uiux=2&scope=models";
 import { initShellDisplayMode } from "./shell-display-mode.js?v=site-public-6";
 import {
     activeModelProfileFromConfig,
@@ -8,6 +11,7 @@ import {
 } from "./model-profile-runtime.js?v=model-profile-2";
 import { requestErrorMessage, requestJson } from "./modules/api.js";
 import { createDirtyFormGuard } from "./modules/dirty-form-guard.js";
+import { initSecondaryActionMenu, initSetupNavigation } from "./modules/admin-workspace.js";
 
 const LLM_SMOKE_ACTION = "/smoke";
 
@@ -45,7 +49,10 @@ const DOM = {
     chatMaxTokens: document.getElementById("model-chat-max-tokens"),
 };
 
+initSecondaryActionMenu(document.getElementById("model-profile-secondary-actions"));
+
 let committedLanguage = "";
+let setupNavigation = null;
 const i18n = initShellI18n({
     onChange: (nextLanguage) => {
         displayMode.refresh();
@@ -56,15 +63,29 @@ const i18n = initShellI18n({
         committedLanguage = nextLanguage;
         render();
         refreshStatus();
+        monitor.render();
+        localModels.refreshLanguage();
+        setupNavigation?.refresh();
     },
+});
+const { refreshStatus, setStatusKey, setRawStatus } = createPageStatus({
+    state,
+    output: DOM.status,
+    t: i18n.t,
 });
 const displayMode = initShellDisplayMode({ t: i18n.t });
 const dirtyGuard = createDirtyFormGuard({
     form: DOM.form,
     confirmDiscard: () => window.confirm(i18n.t("admin.unsavedChangesConfirm")),
 });
+setupNavigation = initSetupNavigation({
+    step: 1, t: i18n.t, confirmDiscard: () => dirtyGuard.confirmDiscard(),
+});
 committedLanguage = i18n.language;
+const monitor = initModelMonitor({ request: requestJson, t: i18n.t });
+const localModels = initLocalModels({ requestJson, t: i18n.t });
 
+DOM.chatModel.addEventListener("input", () => DOM.chatModel.removeAttribute("aria-invalid"));
 DOM.form.addEventListener("submit", (event) => {
     event.preventDefault();
     void saveSelectedProfile();
@@ -82,7 +103,7 @@ DOM.remove.addEventListener("click", () => {
     void deleteSelectedProfile();
 });
 
-void load();
+void load({ selectedProfileId: new URLSearchParams(location.search).get("profile") });
 
 async function load(options = {}) {
     setBusy(true);
@@ -119,6 +140,7 @@ function render() {
     renderProfileList();
     renderSelectedProfile();
 }
+
 
 function renderProfileList() {
     DOM.list.replaceChildren();
@@ -157,6 +179,7 @@ function renderSelectedProfile() {
     DOM.title.textContent = `${profile.profile_id.toUpperCase()} · ${profile.label}`;
     DOM.label.value = profile.label || "";
     DOM.chatProvider.value = profile.chat.provider || "";
+    DOM.chatModel.removeAttribute("aria-invalid");
     DOM.chatModel.value = profile.chat.model || "";
     DOM.chatBaseUrl.value = profile.chat.base_url || "";
     DOM.chatApiKey.value = "";
@@ -299,7 +322,7 @@ async function saveSelectedProfile() {
         if (state.loaded) {
             dirtyGuard.clear();
         }
-        setStatusKey("models.saved");
+        if (state.loaded) setStatusKey("models.savedUntested");
     } catch (error) {
         console.error(error);
         setRawStatus(requestErrorMessage(error, i18n.t, "models.saveFailed"));
@@ -338,6 +361,12 @@ async function activateSelectedProfile() {
 
 async function smokeSelectedProfile() {
     if (formActionsDisabled()) {
+        return;
+    }
+    if (!DOM.chatModel.value.trim()) {
+        DOM.chatModel.setAttribute("aria-invalid", "true");
+        DOM.chatModel.focus();
+        setStatusKey("models.needName");
         return;
     }
     if (dirtyGuard.isDirty()) {
@@ -459,26 +488,6 @@ function setBusy(busy) {
     DOM.smoke.disabled = disabled;
     DOM.save.disabled = disabled;
     DOM.remove.disabled = disabled || !canDeleteSelectedProfile(profile);
-}
-
-function setStatusKey(key, params = {}) {
-    state.statusKey = key;
-    state.statusParams = params;
-    state.statusRaw = "";
-    refreshStatus();
-}
-
-function setRawStatus(message) {
-    state.statusKey = "";
-    state.statusParams = {};
-    state.statusRaw = String(message || "");
-    refreshStatus();
-}
-
-function refreshStatus() {
-    DOM.status.textContent = state.statusKey
-        ? i18n.t(state.statusKey, state.statusParams)
-        : state.statusRaw;
 }
 
 function restoreLanguage(language) {

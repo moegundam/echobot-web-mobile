@@ -70,6 +70,14 @@
                             <button id="stage-zoom-reset" class="stage-ghost-button stage-view-button" type="button" data-i18n-key="stage.zoomReset">Reset</button>
                             <button id="stage-zoom-in" class="stage-ghost-button stage-view-button" type="button" data-i18n-key="stage.zoomIn">Zoom in</button>
                         </div>
+                        <label class="stage-render-mode-control">
+                            <span data-i18n-key="stage.renderMode">Rendering</span>
+                            <select id="stage-render-mode">
+                                <option value="full" data-i18n-key="stage.renderModeFull">Full Live2D</option>
+                                <option value="energy" data-i18n-key="stage.renderModeEnergy">Energy saver</option>
+                                <option value="text" data-i18n-key="stage.renderModeText">Text only</option>
+                            </select>
+                        </label>
                     </section>
                     <nav class="stage-quick-nav" aria-label="Stage quick navigation" data-i18n-aria-label-key="stage.quickNavAria">
                         <a href="/console" data-operator-only hidden data-i18n-key="admin.console">Console</a>
@@ -109,9 +117,6 @@
             <p id="stage-announcement" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
         </section>
     </main>
-    <script src="/web/assets/vendor/pixi.min.js"></script>
-    <script src="/web/assets/vendor/live2dcubismcore.min.js"></script>
-    <script src="/web/assets/vendor/cubism4.min.js"></script>
     <script type="module" src="/web/assets/stage-app.js?v=session-runtime-p1-3&uiux=8"></script>
 </body>
 </html>

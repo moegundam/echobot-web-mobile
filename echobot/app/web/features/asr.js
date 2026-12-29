@@ -1,3 +1,4 @@
+import { viewFetch } from "../modules/private-view.js";
 import { DOM } from "../core/dom.js";
 import {
     ASR_STATUS_POLL_INTERVAL_MS,
@@ -476,7 +477,7 @@ export function createAsrModule(deps) {
 
     async function transcribeAndQueueWavBlob(wavBlob) {
         setRunStatus(t("console.transcribingSpeech"));
-        const response = await fetch(withSessionQuery(
+        const response = await viewFetch(withSessionQuery(
             "/api/web/asr",
             sessionState.currentSessionName,
         ), {

@@ -1,4 +1,5 @@
-export async function requestJson(url, options = {}) {
+import { viewFetch } from "./private-view.js";
+export async function requestJson(url, options = {}, handlers = {}) {
     const requestInit = { ...options };
     const providedHeaders = options.headers || {};
     const hasContentType = Boolean(
@@ -12,14 +13,18 @@ export async function requestJson(url, options = {}) {
         ...providedHeaders,
     };
 
-    const response = await fetch(url, requestInit);
+    const response = await viewFetch(url, requestInit);
+    if (response.status === 304 && handlers.notModified) {
+        return handlers.notModified();
+    }
     if (!response.ok) {
         throw await responseToError(response);
     }
     if (response.status === 204) {
         return null;
     }
-    return await response.json();
+    const body = await response.json();
+    return handlers.mapBody ? handlers.mapBody(body, response) : body;
 }
 
 export function withSessionQuery(url, sessionName) {
@@ -50,7 +55,7 @@ export async function uploadChatFile(file) {
 }
 
 export async function deleteAttachment(attachmentId) {
-    const response = await fetch(`/api/attachments/${encodeURIComponent(attachmentId)}`, {
+    const response = await viewFetch(`/api/attachments/${encodeURIComponent(attachmentId)}`, {
         method: "DELETE",
     });
     if (!response.ok) {
@@ -59,7 +64,18 @@ export async function deleteAttachment(attachmentId) {
 }
 
 export async function requestChatStream(payload, handlers, options = {}) {
-    const response = await fetch("/api/chat/stream", {
+    // Select the legacy transport before sending. A missing response cannot
+    // tell us whether the server already processed a prompt or tool call.
+    if (typeof ReadableStream === "undefined" && options.allowFallback !== false) {
+        const result = await requestJson("/api/chat", {
+            method: "POST",
+            body: JSON.stringify(payload),
+            signal: options.signal,
+        });
+        await handlers?.onDone?.(result);
+        return result;
+    }
+    const response = await viewFetch("/api/chat/stream", {
         method: "POST",
         headers: {
             "Content-Type": "application/json",
@@ -73,23 +89,7 @@ export async function requestChatStream(payload, handlers, options = {}) {
     }
 
     if (!response.body) {
-        if (options.allowFallback === false) {
-            throw new Error(
-                options.streamUnavailableMessage || "Chat stream is unavailable.",
-            );
-        }
-        const finalPayload = await requestJson("/api/chat", {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-            },
-            body: JSON.stringify(payload),
-            signal: options.signal,
-        });
-        if (handlers && typeof handlers.onDone === "function") {
-            await handlers.onDone(finalPayload);
-        }
-        return finalPayload;
+        throw new Error(options.streamUnavailableMessage || "Chat stream is unavailable.");
     }
 
     const reader = response.body.getReader();

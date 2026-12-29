@@ -1,3 +1,12 @@
+import { optimizationEnabled } from "../../modules/optimizations.js";
+
+const withRevision = {
+    mapBody: (detail, response) => ({
+        ...detail,
+        revision: response.headers.get("X-Session-Revision") || "",
+    }),
+};
+
 export function createSessionsApi(deps) {
     const { requestJson } = deps;
 
@@ -7,7 +16,34 @@ export function createSessionsApi(deps) {
     }
 
     async function requestSessionDetail(sessionName) {
-        return await requestJson(`/api/sessions/${encodeURIComponent(sessionName)}`);
+        return await requestJson(`/api/sessions/${encodeURIComponent(sessionName)}`, {}, withRevision);
+    }
+
+    async function currentSession() {
+        return await requestJson("/api/sessions/current", {}, withRevision);
+    }
+
+    async function syncSession(name, revision, count) {
+        if (!revision || !optimizationEnabled("sessionSync")) {
+            const detail = await requestSessionDetail(name);
+            if (!optimizationEnabled("sessionSync")) detail.revision = "";
+            return detail;
+        }
+        const query = new URLSearchParams({ since_revision: revision, message_count: count });
+        try {
+            const update = await requestJson(
+                `/api/sessions/${encodeURIComponent(name)}/sync?${query}`,
+                { headers: { "If-None-Match": `"${revision}"` } },
+                { notModified: () => ({ mode: "unchanged" }) },
+            );
+            if (update.mode === "append" && update.message_count !== count + update.history.length) {
+                return requestSessionDetail(name);
+            }
+            return update;
+        } catch (error) {
+            if (error.status !== 404 && error.status !== 405) throw error;
+            return requestSessionDetail(name);
+        }
     }
 
     async function requestSessionRuntimeContext(sessionName) {
@@ -23,7 +59,7 @@ export function createSessionsApi(deps) {
                 "Content-Type": "application/json",
             },
             body: JSON.stringify({ name: sessionName }),
-        });
+        }, withRevision);
     }
 
     async function updateSessionRole(sessionName, roleName) {
@@ -66,6 +102,8 @@ export function createSessionsApi(deps) {
     }
 
     return {
+        currentSession,
+        syncSession,
         requestSessionDetail: requestSessionDetail,
         requestSessionRuntimeContext: requestSessionRuntimeContext,
         requestSessionSummaries: requestSessionSummaries,

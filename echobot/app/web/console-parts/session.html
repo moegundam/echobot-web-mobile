@@ -1,0 +1,91 @@
+            <section id="session-sidebar" class="session-sidebar" aria-hidden="true">
+                <div class="session-sidebar-header">
+                    <div>
+                        <p class="section-title" data-i18n-key="console.sessionList">Sessions</p>
+                        <span id="session-sidebar-summary" class="muted-text" data-i18n-key="console.sessionLoadingSummary">Preparing sessions...</span>
+                    </div>
+                    <button
+                        id="session-sidebar-close"
+                        class="ghost-button ghost-button-compact"
+                        type="button"
+                    >
+                        <span data-i18n-key="console.hide">Hide</span>
+                    </button>
+                </div>
+                <div class="session-sidebar-toolbar">
+                    <a class="console-control-link" href="/admin/sessions" data-admin-only hidden data-i18n-key="admin.sessions">Sessions</a>
+                    <button
+                        id="session-refresh-button"
+                        class="ghost-button ghost-button-compact"
+                        type="button"
+                    >
+                        <span data-i18n-key="console.refresh">Refresh</span>
+                    </button>
+                </div>
+                <div id="session-sidebar-status" class="muted-text session-sidebar-status">
+                    <span data-i18n-key="console.loadingSessions">Loading sessions...</span>
+                </div>
+                <div id="session-list" class="session-list"></div>
+            </section>
+            <button
+                id="session-sidebar-backdrop"
+                class="session-sidebar-backdrop"
+                type="button"
+                hidden
+                aria-label="Close session list"
+                data-i18n-aria-label-key="console.closeSessionList"
+            ></button>
+
+            <section id="role-sidebar" class="role-sidebar" aria-hidden="true">
+                <div class="role-sidebar-header">
+                    <div>
+                        <p class="section-title" data-i18n-key="console.roleCard">Role card</p>
+                        <span id="role-status" class="muted-text role-sidebar-status" data-i18n-key="console.roleLoading">Loading role card...</span>
+                    </div>
+                    <button
+                        id="role-sidebar-close"
+                        class="ghost-button ghost-button-compact"
+                        type="button"
+                    >
+                        <span data-i18n-key="console.hide">Hide</span>
+                    </button>
+                </div>
+                <div class="role-sidebar-body">
+                    <div class="field-grid role-field-grid">
+                        <label class="field">
+                            <span data-i18n-key="console.currentRole">Current role</span>
+                            <select id="role-select"></select>
+                        </label>
+                    </div>
+                    <div id="role-model-profile-card" class="role-model-profile-card">
+                        <p class="section-title" data-i18n-key="console.roleModelProfile">Character LLM profile</p>
+                        <a
+                            id="role-model-profile-link"
+                            class="role-model-profile-link"
+                            href="/admin/models"
+                            data-admin-only
+                            hidden
+                            data-i18n-key="console.roleModelProfileAction"
+                        >Manage in Admin</a>
+                        <span id="role-model-profile-detail" class="muted-text role-model-profile-detail" data-i18n-key="console.roleModelProfileUnbound">No role-specific profile binding</span>
+                    </div>
+                    <div class="role-toolbar">
+                        <button id="role-refresh-button" class="ghost-button ghost-button-compact" type="button">
+                            <span data-i18n-key="console.refresh">Refresh</span>
+                        </button>
+                        <a class="console-control-link" href="/admin/characters" data-admin-only hidden data-i18n-key="admin.characters">Characters</a>
+                    </div>
+                    <div id="role-preview" class="role-preview">
+                        <p class="section-title" data-i18n-key="console.roleContent">Role content</p>
+                        <pre id="role-prompt-preview" class="role-preview-content" data-i18n-key="console.roleContentLoading">Loading role content...</pre>
+                    </div>
+                </div>
+            </section>
+            <button
+                id="role-sidebar-backdrop"
+                class="role-sidebar-backdrop"
+                type="button"
+                hidden
+                aria-label="Close role card"
+                data-i18n-aria-label-key="console.closeRoleCard"
+            ></button>

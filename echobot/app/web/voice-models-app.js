@@ -1,4 +1,5 @@
-import { initShellI18n } from "./shell-i18n.js?v=language-menu-1&uiux=2";
+import { createPageStatus } from "./modules/page-status.js";
+import { initShellI18n } from "./shell-i18n.js?v=language-menu-1&uiux=2&scope=models";
 import { initShellDisplayMode } from "./shell-display-mode.js?v=session-centered-2";
 import {
     activeModelProfileFromConfig,
@@ -59,6 +60,11 @@ const i18n = initShellI18n({
         render();
         refreshStatus();
     },
+});
+const { refreshStatus, setStatusKey, setRawStatus } = createPageStatus({
+    state,
+    output: DOM.status,
+    t: i18n.t,
 });
 const displayMode = initShellDisplayMode({ t: i18n.t });
 const dirtyGuard = createDirtyFormGuard({
@@ -462,22 +468,6 @@ function setBusy(busy) {
     DOM.activate.disabled = disabled || profile.id === activeProfileId();
     DOM.save.disabled = disabled;
     DOM.remove.disabled = disabled || !canDeleteSelectedProfile(profile);
-}
-
-function setStatusKey(key) {
-    state.statusKey = key;
-    state.statusRaw = "";
-    refreshStatus();
-}
-
-function setRawStatus(message) {
-    state.statusKey = "";
-    state.statusRaw = String(message || "");
-    refreshStatus();
-}
-
-function refreshStatus() {
-    DOM.status.textContent = state.statusKey ? i18n.t(state.statusKey) : state.statusRaw;
 }
 
 function restoreLanguage(language) {

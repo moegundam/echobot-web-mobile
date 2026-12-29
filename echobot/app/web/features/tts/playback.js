@@ -1,3 +1,4 @@
+import { viewFetch } from "../../modules/private-view.js";
 import { DOM } from "../../core/dom.js";
 import {
     TTS_STREAM_FIRST_SEGMENT_SENTENCES,
@@ -308,7 +309,7 @@ export function createTtsPlaybackController(deps) {
         const abortController = new AbortController();
         registerSpeechAbortController(speechSession, abortController);
         try {
-            const response = await fetch(withSessionQuery(
+            const response = await viewFetch(withSessionQuery(
                 "/api/web/tts",
                 sessionState.currentSessionName,
             ), {

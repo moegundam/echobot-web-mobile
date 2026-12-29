@@ -1,6 +1,4 @@
 import { en } from "./i18n/catalog-en.js?v=uiux-2";
-import { zhHant } from "./i18n/catalog-zh-Hant.js?v=uiux-2";
-import { zhHans } from "./i18n/catalog-zh-Hans.js?v=uiux-2";
 
 const LANGUAGE_STORAGE_KEY = "echobot.shell.language";
 const DEFAULT_LANGUAGE = "en";
@@ -13,16 +11,21 @@ const LANGUAGES = [
 
 const TRANSLATIONS = {
     en,
-    "zh-Hant": zhHant,
-    "zh-Hans": zhHans,
 };
+
+const LANGUAGE_CATALOG_LOADERS = {
+    "zh-Hant": async () => (await import("./i18n/catalog-zh-Hant.js?v=uiux-2")).zhHant,
+    "zh-Hans": async () => (await import("./i18n/catalog-zh-Hans.js?v=uiux-2")).zhHans,
+};
+const languageCatalogLoads = new Map();
 
 let languageMenuCounter = 0;
 let languageMenuGlobalEventsBound = false;
 
 export function initShellI18n({ onChange } = {}) {
     const controller = {
-        language: resolveInitialLanguage(),
+        language: DEFAULT_LANGUAGE,
+        languageRequestGeneration: 0,
         t(key, params = {}) {
             return translate(controller.language, key, params);
         },
@@ -33,7 +36,36 @@ export function initShellI18n({ onChange } = {}) {
 
     ensureLanguageSwitcher(controller, onChange);
     applyStaticTranslations(controller);
+    const initialLanguage = resolveInitialLanguage();
+    if (initialLanguage !== DEFAULT_LANGUAGE) {
+        void requestShellLanguage(controller, initialLanguage, onChange, false);
+    }
     return controller;
+}
+
+function loadLanguageCatalog(language) {
+    if (TRANSLATIONS[language]) {
+        return Promise.resolve(TRANSLATIONS[language]);
+    }
+    const existing = languageCatalogLoads.get(language);
+    if (existing) {
+        return existing;
+    }
+    const loader = LANGUAGE_CATALOG_LOADERS[language];
+    if (!loader) {
+        return Promise.resolve(TRANSLATIONS[DEFAULT_LANGUAGE]);
+    }
+    const loading = loader()
+        .then((catalog) => {
+            TRANSLATIONS[language] = catalog;
+            return catalog;
+        })
+        .catch((error) => {
+            languageCatalogLoads.delete(language);
+            throw error;
+        });
+    languageCatalogLoads.set(language, loading);
+    return loading;
 }
 
 function resolveInitialLanguage() {
@@ -120,7 +152,7 @@ function ensureLanguageSwitcher(controller, onChange) {
             option.setAttribute("role", "option");
             option.textContent = language.label;
             option.addEventListener("click", () => {
-                setShellLanguage(controller, language.code, onChange);
+                void requestShellLanguage(controller, language.code, onChange, true);
                 closeLanguageMenu(picker);
                 button.focus();
             });
@@ -184,10 +216,27 @@ function applyStaticTranslations(controller) {
     syncLanguageSwitchers(controller);
 }
 
-function setShellLanguage(controller, language, onChange) {
+async function requestShellLanguage(controller, language, onChange, persist) {
     const nextLanguage = isSupportedLanguage(language) ? language : DEFAULT_LANGUAGE;
+    const requestGeneration = ++controller.languageRequestGeneration;
+    try {
+        await loadLanguageCatalog(nextLanguage);
+    } catch (_error) {
+        if (requestGeneration !== controller.languageRequestGeneration) {
+            return;
+        }
+        controller.language = DEFAULT_LANGUAGE;
+        applyStaticTranslations(controller);
+        onChange?.(DEFAULT_LANGUAGE);
+        return;
+    }
+    if (requestGeneration !== controller.languageRequestGeneration) {
+        return;
+    }
     controller.language = nextLanguage;
-    writeStoredLanguage(nextLanguage);
+    if (persist) {
+        writeStoredLanguage(nextLanguage);
+    }
     applyStaticTranslations(controller);
     if (typeof onChange === "function") {
         onChange(nextLanguage);

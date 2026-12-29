@@ -26,6 +26,7 @@ from ..models import (
 from ..security import sanitize_for_persistence
 from ..network.http import open_http_url
 from .base import LLMProvider
+from .local_models import check_endpoint, local_endpoint, local_inference
 
 logger = logging.getLogger(__name__)
 _THINKING_TAG_PATTERN = re.compile(r"<think>(.*?)</think>", re.DOTALL)
@@ -87,6 +88,7 @@ class OpenAICompatibleSettings:
     extra_headers: dict[str, str] = field(default_factory=dict)
     extra_body: dict[str, Any] = field(default_factory=dict)
     require_private_network: bool = False
+    allow_local_fallback: bool = True
 
     @classmethod
     def from_env(
@@ -162,6 +164,7 @@ class OpenAICompatibleProvider(LLMProvider):
                 extra_headers=dict(self.settings.extra_headers),
                 extra_body=dict(self.settings.extra_body),
                 require_private_network=True,
+                allow_local_fallback=self.settings.allow_local_fallback,
             ),
             attachment_store=self._attachment_store,
         )
@@ -180,8 +183,7 @@ class OpenAICompatibleProvider(LLMProvider):
         max_tokens: int | None = None,
     ) -> LLMResponse:
         self._ensure_configured()
-        payload = await asyncio.to_thread(
-            self._build_payload,
+        payload = await self._build_payload_for_request(
             messages=messages,
             tools=tools,
             tool_choice=tool_choice,
@@ -189,7 +191,14 @@ class OpenAICompatibleProvider(LLMProvider):
             max_tokens=max_tokens,
         )
 
-        response_data = await asyncio.to_thread(self._post_json, payload)
+        if self._is_local_endpoint():
+            stop = threading.Event()
+            try:
+                response_data = await asyncio.to_thread(self._local_response, payload, stop)
+            finally:
+                stop.set()
+        else:
+            response_data = await asyncio.to_thread(self._post_json, payload)
         return self._parse_response(response_data)
 
     async def stream_generate(
@@ -215,8 +224,7 @@ class OpenAICompatibleProvider(LLMProvider):
                 yield content
             return
 
-        payload = await asyncio.to_thread(
-            self._build_payload,
+        payload = await self._build_payload_for_request(
             messages=messages,
             tools=None,
             tool_choice=tool_choice,
@@ -227,16 +235,54 @@ class OpenAICompatibleProvider(LLMProvider):
 
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue[object] = asyncio.Queue()
+        # Bound queued events *and* callbacks awaiting the event loop. A blocked
+        # provider thread must observe cancellation even when the queue is full.
+        capacity = threading.BoundedSemaphore(32)
         stream_end = object()
+        stop = threading.Event()
+        local = self._is_local_endpoint()
+
+        # Wake immediately for the first token. If the loop is still busy,
+        # transfer the rest of that burst in the same callback. Each item
+        # keeps its capacity permit until consumed, including errors and EOF.
+        pending: list[object] = []
+        pending_lock = threading.Lock()
+
+        def flush_pending() -> None:
+            nonlocal pending
+            with pending_lock:
+                batch, pending = pending, []
+            for value in batch:
+                queue.put_nowait(value)
+
+        def deliver(value: object) -> bool:
+            while not stop.is_set():
+                if capacity.acquire(timeout=0.1):
+                    if stop.is_set() or loop.is_closed():
+                        return False
+                    with pending_lock:
+                        wake = not pending
+                        pending.append(value)
+                    if wake:
+                        loop.call_soon_threadsafe(flush_pending)
+                    return True
+            return False
 
         def worker() -> None:
             try:
-                for chunk in self._stream_text_chunks(payload):
-                    loop.call_soon_threadsafe(queue.put_nowait, chunk)
+                if local:
+                    private = self.for_private_network_only()
+                    chunks = local_inference(payload, private._stream_text_chunks, stop,
+                                             allow_fallback=self.settings.allow_local_fallback)
+                else:
+                    chunks = self._stream_text_chunks(payload)
+                for chunk in chunks:
+                    if not deliver(chunk):
+                        break
             except Exception as exc:  # pragma: no cover - thread forwarding
-                loop.call_soon_threadsafe(queue.put_nowait, exc)
+                deliver(exc)
             finally:
-                loop.call_soon_threadsafe(queue.put_nowait, stream_end)
+                deliver(stream_end)
 
         thread = threading.Thread(
             target=worker,
@@ -245,20 +291,73 @@ class OpenAICompatibleProvider(LLMProvider):
         )
         thread.start()
 
-        thinking_filter = _ThinkingTagStreamFilter()
-        while True:
-            item = await queue.get()
-            if item is stream_end:
-                break
-            if isinstance(item, Exception):
-                raise item
-            visible_chunk = thinking_filter.feed(str(item))
-            if visible_chunk:
-                yield visible_chunk
+        try:
+            thinking_filter = _ThinkingTagStreamFilter()
+            while True:
+                item = await queue.get()
+                capacity.release()
+                if item is stream_end:
+                    break
+                if isinstance(item, Exception):
+                    raise item
+                visible_chunk = thinking_filter.feed(str(item))
+                if visible_chunk:
+                    yield visible_chunk
 
-        trailing_text = thinking_filter.flush()
-        if trailing_text:
-            yield trailing_text
+            trailing_text = thinking_filter.flush()
+            if trailing_text:
+                yield trailing_text
+        finally:
+            stop.set()
+
+    async def _build_payload_for_request(
+        self,
+        *,
+        messages: list[LLMMessage],
+        tools: list[LLMTool] | None,
+        tool_choice: str | dict[str, Any] | None,
+        temperature: float | None,
+        max_tokens: int | None,
+    ) -> dict[str, Any]:
+        """Build text-only requests in the event loop, offloading attachment reads.
+
+        Normal chat turns contain text messages only.  Their payload construction
+        is small and does not perform I/O, so avoiding a thread-pool handoff
+        reduces local request overhead.  A list-valued message can contain an
+        image attachment, whose data URL is read from disk, and remains on the
+        worker thread to protect the event loop.
+        """
+        arguments = {
+            "messages": messages,
+            "tools": tools,
+            "tool_choice": tool_choice,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }
+        if (not tools and len(messages) <= 32
+                and all(isinstance(m.content, str) and len(m.content) <= 4096
+                        and not m.tool_calls for m in messages)):
+            return self._build_payload(**arguments)
+        return await asyncio.to_thread(self._build_payload, **arguments)
+
+    def _is_local_endpoint(self) -> bool:
+        base = local_endpoint()
+        if not base or self.settings.base_url.rstrip("/") != base:
+            return False
+        check_endpoint(base)
+        return True
+
+    def _local_response(self, payload: dict[str, Any], stop: threading.Event) -> dict[str, Any]:
+        private = self.for_private_network_only()
+
+        def send(body: dict[str, Any]) -> Iterator[dict[str, Any]]:
+            yield private._post_json(body)
+
+        result = next(local_inference(payload, send, stop,
+                                      allow_fallback=self.settings.allow_local_fallback), None)
+        if result is None:
+            raise RuntimeError("Local model request cancelled")
+        return result
 
     def _build_payload(
         self,
@@ -416,9 +515,8 @@ class OpenAICompatibleProvider(LLMProvider):
                         completed = True
                         break
 
-                    chunk_text = self._parse_stream_chunk(payload_text)
-                    if _stream_payload_has_finish_reason(payload_text):
-                        completed = True
+                    chunk_text, finished = self._parse_stream_event(payload_text)
+                    completed = completed or finished
                     if chunk_text:
                         yield chunk_text
                 if not completed:
@@ -494,6 +592,9 @@ class OpenAICompatibleProvider(LLMProvider):
         )
 
     def _parse_stream_chunk(self, payload_text: str) -> str:
+        return self._parse_stream_event(payload_text)[0]
+
+    def _parse_stream_event(self, payload_text: str) -> tuple[str, bool]:
         try:
             data = json.loads(payload_text)
         except json.JSONDecodeError as exc:
@@ -511,8 +612,12 @@ class OpenAICompatibleProvider(LLMProvider):
 
         choices = data.get("choices")
         if not choices:
-            return ""
+            return "", False
 
+        finished = any(
+            isinstance(item, dict) and item.get("finish_reason") is not None
+            for item in choices
+        )
         choice = choices[0]
         if choice.get("finish_reason") == "length":
             logger.warning(
@@ -521,12 +626,12 @@ class OpenAICompatibleProvider(LLMProvider):
             )
         delta = choice.get("delta")
         if not isinstance(delta, dict):
-            return ""
+            return "", finished
 
         content = delta.get("content")
         if isinstance(content, str):
-            return content
-        return ""
+            return content, finished
+        return "", finished
 
 
 def _sanitize_provider_detail(value: object) -> str:
@@ -569,20 +674,6 @@ def _extract_reasoning_content(data: dict[str, Any]) -> tuple[str, str]:
         if value:
             return str(value), field_name
     return "", "reasoning_content"
-
-
-def _stream_payload_has_finish_reason(payload_text: str) -> bool:
-    try:
-        data = json.loads(payload_text)
-    except json.JSONDecodeError:
-        return False
-    choices = data.get("choices")
-    if not isinstance(choices, list):
-        return False
-    return any(
-        isinstance(choice, dict) and choice.get("finish_reason") is not None
-        for choice in choices
-    )
 
 
 def _extract_thinking_tags_from_content(content: Any) -> tuple[Any, str]:

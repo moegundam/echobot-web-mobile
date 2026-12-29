@@ -109,6 +109,63 @@ def test_admin_can_create_review_list_and_delete_memory(tmp_path) -> None:
     assert deleted.json()["deleted_at"] is not None
 
 
+def test_memory_insights_respect_operator_session_boundary_and_budget(tmp_path) -> None:
+    admin, service = _client(tmp_path, role=AccessRole.ADMIN)
+    first = service.create(
+        content="Preferred response language is Traditional Chinese.",
+        scope_kind="session", scope_key="session-a", source_kind="manual",
+        source_ref="first", actor_user_id="owner-a", review_status="accepted",
+    )
+    duplicate = service.create(
+        content="Preferred response language is Traditional Chinese.",
+        scope_kind="session", scope_key="session-a", source_kind="manual",
+        source_ref="duplicate", actor_user_id="owner-a", review_status="accepted",
+    )
+    conflict = service.create(
+        content="我不喜歡喝咖啡",
+        scope_kind="session", scope_key="session-a", source_kind="manual",
+        source_ref="conflict", actor_user_id="owner-a", review_status="accepted",
+    )
+    preference = service.create(
+        content="我喜歡喝咖啡",
+        scope_kind="session", scope_key="session-a", source_kind="manual",
+        source_ref="preference", actor_user_id="owner-a", review_status="accepted",
+    )
+    other = service.create(
+        content="secret from another session", scope_kind="session", scope_key="session-b",
+        source_kind="manual", source_ref="other", actor_user_id="owner-a", review_status="accepted",
+    )
+    user_scope = service.create(
+        content="private user scope preference", scope_kind="user", scope_key="owner-a",
+        source_kind="manual", source_ref="user", actor_user_id="owner-a", review_status="accepted",
+    )
+    insight = admin.post("/api/memory/entries/insights", json={
+        "session_name": "session-a", "query": "", "max_context_chars": 20,
+    })
+    assert insight.status_code == 200
+    assert insight.headers["cache-control"] == "no-store"
+    body = insight.json()
+    assert body["context_characters"] <= 20
+    assert {first.memory_id, duplicate.memory_id} <= set(body["duplicate_groups"][0])
+    assert all(other.memory_id not in group for group in body["duplicate_groups"])
+    assert all(other.memory_id not in item["entry_ids"] for item in body["possible_conflicts"])
+    assert user_scope.memory_id not in {entry["memory_id"] for entry in body["entries"]}
+    assert frozenset({conflict.memory_id, preference.memory_id}) in {
+        frozenset(item["entry_ids"]) for item in body["possible_conflicts"]
+    }
+
+    operator, operator_service = _client(tmp_path, role=AccessRole.OPERATOR)
+    for scope, key in [("session", "session-a"), ("session", "session-b"), ("user", "owner-a")]:
+        operator_service.create(
+            content="search " + key, scope_kind=scope, scope_key=key, source_kind="manual",
+            source_ref=key, actor_user_id="owner-a", review_status="accepted",
+        )
+    visible = operator.post("/api/memory/entries/insights", json={"session_name": "session-a"})
+    assert [item["content"] for item in visible.json()["entries"]] == ["search session-a"]
+    assert "session-b" not in visible.text and "search owner-a" not in visible.text
+    assert operator.post("/api/memory/entries/insights", json={}).status_code == 422
+
+
 def test_memory_delete_requires_json_body_and_does_not_accept_query_reason(tmp_path) -> None:
     client, service = _client(tmp_path, role=AccessRole.ADMIN)
     entry = service.create(
@@ -390,3 +447,26 @@ def test_admin_scope_reassignment_collision_returns_conflict(tmp_path) -> None:
 
     assert first.memory_id != second.memory_id
     assert collision.status_code == 409
+
+
+def test_memory_preview_normalizes_text_without_rewriting_and_flags_negation(tmp_path):
+    client, service = _client(tmp_path, role=AccessRole.OPERATOR)
+    rows = [
+        service.create(
+            content=text, scope_kind="session", scope_key="session-a",
+            source_kind="manual", source_ref=str(i), actor_user_id="owner-a",
+            review_status="accepted",
+        )
+        for i, text in enumerate(["Ｆｏｏ  BAR", "foo bar", "我需要提醒", "我不需要提醒", "预订座位", "不预订座位"])
+    ]
+    def inspect(query):
+        return client.post("/api/memory/entries/insights", json={
+            "session_name": "session-a", "query": query,
+        }).json()
+    result = inspect("Foo bar")
+    assert {item["content"] for item in result["entries"]} == {"Ｆｏｏ  BAR", "foo bar"}
+    assert set(result["duplicate_groups"][0]) == {rows[0].memory_id, rows[1].memory_id}
+    assert not result["possible_conflicts"]
+    pairs = {frozenset(item["entry_ids"]) for item in inspect("")["possible_conflicts"]}
+    for i in (2, 4):
+        assert frozenset({rows[i].memory_id, rows[i + 1].memory_id}) in pairs

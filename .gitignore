@@ -47,3 +47,8 @@ example_projects/
 
 .echobot
 logs/
+
+# M4 本機設定、回退副本與產物
+*.bak-claude-*
+ci-output/
+.ci/node_modules/

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import unittest
 from pathlib import Path
+from css_imports import read_css_bundle
 
 
 WEB_ROOT = Path(__file__).resolve().parents[1] / "echobot" / "app" / "web"
@@ -14,11 +15,13 @@ def css_rule_block(source: str, selector: str) -> str:
     return source[body_start:end]
 
 
+def read_shell_pages_css() -> str:
+    return read_css_bundle(WEB_ROOT / "styles", "shell-pages.css")
+
+
 class UiUxLayoutRegressionTests(unittest.TestCase):
     def test_stage_is_bounded_to_the_visual_viewport(self) -> None:
-        shell_pages_css = (WEB_ROOT / "styles" / "shell-pages.css").read_text(
-            encoding="utf-8",
-        )
+        shell_pages_css = read_shell_pages_css()
 
         stage_page = css_rule_block(shell_pages_css, ".stage-page")
         stage_surface = css_rule_block(shell_pages_css, ".stage-surface")
@@ -35,9 +38,7 @@ class UiUxLayoutRegressionTests(unittest.TestCase):
         self.assertIn("overflow-y: auto", stage_subtitle)
 
     def test_stage_touch_controls_and_reduced_motion_are_accessible(self) -> None:
-        shell_pages_css = (WEB_ROOT / "styles" / "shell-pages.css").read_text(
-            encoding="utf-8",
-        )
+        shell_pages_css = read_shell_pages_css()
 
         audio_button = css_rule_block(shell_pages_css, ".stage-audio-button")
         reduced_motion = shell_pages_css.split(
@@ -141,9 +142,7 @@ class UiUxLayoutRegressionTests(unittest.TestCase):
         self.assertNotIn("JSON.stringify(safeHealthSnapshot", app_js)
 
     def test_mobile_profile_picker_is_horizontal_and_save_is_primary(self) -> None:
-        shell_pages_css = (WEB_ROOT / "styles" / "shell-pages.css").read_text(
-            encoding="utf-8",
-        )
+        shell_pages_css = read_shell_pages_css()
         responsive_css = (WEB_ROOT / "styles" / "responsive.css").read_text(
             encoding="utf-8",
         )
@@ -157,9 +156,7 @@ class UiUxLayoutRegressionTests(unittest.TestCase):
         self.assertIn("overflow-x: auto", responsive_css)
 
     def test_mobile_messenger_keeps_primary_chat_controls_in_early_view(self) -> None:
-        shell_pages_css = (WEB_ROOT / "styles" / "shell-pages.css").read_text(
-            encoding="utf-8",
-        )
+        shell_pages_css = read_shell_pages_css()
 
         self.assertIn(".messenger-header > div:first-child", shell_pages_css)
         self.assertIn(".messenger-header .display-mode-switcher", shell_pages_css)

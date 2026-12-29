@@ -41,6 +41,14 @@ class SessionSummaryModel(BaseModel):
     channel_integration_id: str = ""
 
 
+class SessionSummaryPage(BaseModel):
+    items: list[SessionSummaryModel]
+    total: int
+    page: int
+    page_size: int
+    pages: int
+
+
 class SessionDetailModel(BaseModel):
     name: str
     updated_at: str
@@ -50,6 +58,21 @@ class SessionDetailModel(BaseModel):
     channel_type: str = ""
     channel_integration_id: str = ""
     history: list[MessageModel] = Field(default_factory=list)
+
+
+class SessionSyncModel(SessionDetailModel):
+    revision: str
+    mode: Literal["unchanged", "append", "replace"]
+    message_count: int
+
+
+class SessionHistoryPage(BaseModel):
+    name: str
+    history: list[MessageModel]
+    revision: str
+    message_count: int
+    has_more: bool
+    before: str
 
 
 class CreateSessionRequest(BaseModel):

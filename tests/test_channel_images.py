@@ -52,6 +52,7 @@ class ChannelImageNormalizationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("qq:123", qq_user)
         self.assertEqual(3, len({telegram_user, discord_user, qq_user}))
 
+    @patch("echobot.network.http.socket.getaddrinfo", new=lambda *a, **kw: [(2, 1, 6, "", ("93.184.216.34", 443))])
     def test_qq_image_download_is_normalized_to_jpeg(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             attachment_store = AttachmentStore(Path(temp_dir) / "attachments")
@@ -97,6 +98,7 @@ class ChannelImageNormalizationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(str(image_payload["url"]).startswith("attachment://"))
         self.assertTrue(str(image_payload["preview_url"]).startswith("/api/attachments/"))
 
+    @patch("echobot.network.http.socket.getaddrinfo", new=lambda *a, **kw: [(2, 1, 6, "", ("93.184.216.34", 443))])
     def test_qq_file_download_is_persisted_as_attachment(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             attachment_store = AttachmentStore(Path(temp_dir) / "attachments")

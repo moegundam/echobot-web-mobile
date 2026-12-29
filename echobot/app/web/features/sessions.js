@@ -1,3 +1,4 @@
+import { rememberShellSessionName, storedSessionName as readSessionName } from "../shell-session-links.js?v=site-public-6";
 import {
     DEFAULT_SESSION_NAME,
     appState,
@@ -60,6 +61,8 @@ export function createSessionsModule(deps) {
         afterSessionChange() {},
     };
     let sessionRequestToken = 0;
+    let syncToken = 0;
+    let revision = "";
 
     function bindRoleHooks(hooks) {
         roleHooks = {
@@ -80,13 +83,14 @@ export function createSessionsModule(deps) {
         sidebar.setSessionControlsBusy(true, t("console.loadingSessions"));
 
         try {
-            await loadStageTargets();
-            const sessionSummaries = await api.requestSessionSummaries();
+            const [, sessionSummaries] = await Promise.all([
+                loadStageTargets(), api.requestSessionSummaries(),
+            ]);
             sidebar.applySessionSummaries(sessionSummaries);
 
             const initialSessionName = resolveInitialSessionName(defaultSessionName, sessionSummaries);
             const sessionDetail = initialSessionName === defaultSessionName
-                ? await requestJson("/api/sessions/current")
+                ? await api.currentSession()
                 : await api.switchCurrentSession(initialSessionName);
 
             if (requestToken !== sessionRequestToken) {
@@ -117,7 +121,7 @@ export function createSessionsModule(deps) {
     }
 
     function resolveInitialSessionName(defaultSessionName, sessionSummaries) {
-        const storedSessionName = String(window.localStorage.getItem("echobot.web.session") || "").trim();
+        const storedSessionName = readSessionName();
         const candidateNames = new Set((sessionSummaries || []).map((item) => item.name));
 
         if (storedSessionName && candidateNames.has(storedSessionName)) {
@@ -156,56 +160,57 @@ export function createSessionsModule(deps) {
             return;
         }
 
-        sessionState.sessionSyncPollTimerId = window.setInterval(() => {
-            void syncCurrentSessionFromServer({
-                announceNewMessages: true,
-                refreshSummaries: true,
-            });
-        }, SESSION_SYNC_POLL_INTERVAL_MS);
+        const poll = () => syncCurrentSessionFromServer({
+            announceNewMessages: true, refreshSummaries: true,
+        });
+        function schedule() {
+            window.clearInterval(sessionState.sessionSyncPollTimerId);
+            sessionState.sessionSyncPollTimerId = window.setInterval(
+                poll, document.hidden ? 60000 : SESSION_SYNC_POLL_INTERVAL_MS,
+            );
+        }
+        schedule();
+        document.addEventListener("visibilitychange", () => {
+            schedule();
+            if (!document.hidden) void poll();
+        });
     }
 
     async function syncCurrentSessionFromServer(options = {}) {
-        if (
-            sessionState.sessionSyncInFlight
-            || sessionState.sessionLoading
-            || (
-                !options.force
-                && (chatState.chatBusy || chatState.activeChatJobId)
-            )
-        ) {
+        const busy = () => chatState.chatBusy || chatState.activeChatJobId;
+        if (sessionState.sessionLoading || (!options.force && (sessionState.sessionSyncInFlight || busy()))) {
             return;
         }
-
         const sessionName = normalizeSessionName(
             options.sessionName || sessionState.currentSessionName || DEFAULT_SESSION_NAME,
         );
         const requestToken = sessionRequestToken;
+        const token = ++syncToken;
+        const outdated = () => token !== syncToken || requestToken !== sessionRequestToken
+            || sessionName !== sessionState.currentSessionName || (!options.force && busy());
         sessionState.sessionSyncInFlight = true;
         try {
-            const sessionDetail = await api.requestSessionDetail(sessionName);
-            if (
-                requestToken !== sessionRequestToken
-                || sessionName !== sessionState.currentSessionName
-            ) {
-                return;
-            }
-            if (
-                !options.force
-                && sessionDetail.updated_at === sessionState.currentSessionUpdatedAt
-            ) {
-                return;
-            }
-            applySessionDetail(sessionDetail, {
+            const detail = await api.syncSession(
+                sessionName, revision, sessionState.currentSessionHistory.length,
+            );
+            if (outdated() || detail.mode === "unchanged") return;
+            if (!options.force && !detail.mode && detail.updated_at === sessionState.currentSessionUpdatedAt
+                && (!detail.revision || detail.revision === revision)) return;
+            // Remove only this turn's temporary nodes, after the server confirms the append.
+            if (detail.mode === "append") options.removePreview?.();
+            applySessionDetail(detail, {
                 announceNewMessages: Boolean(options.announceNewMessages),
                 preserveRuntimeSelection: true,
             });
-            if (Boolean(options.refreshSummaries)) {
-                sidebar.applySessionSummaries(await api.requestSessionSummaries());
+            if (options.refreshSummaries) {
+                const summaries = await api.requestSessionSummaries();
+                if (!outdated()) sidebar.applySessionSummaries(summaries);
             }
         } catch (error) {
+            if (options.force && !outdated()) revision = "";
             console.error("Failed to sync session detail", error);
         } finally {
-            sessionState.sessionSyncInFlight = false;
+            if (token === syncToken) sessionState.sessionSyncInFlight = false;
         }
     }
 
@@ -266,16 +271,15 @@ export function createSessionsModule(deps) {
     function applySessionDetail(sessionDetail, options = {}) {
         const sessionName = normalizeSessionName(sessionDetail.name || DEFAULT_SESSION_NAME);
         const previousSessionName = sessionState.currentSessionName;
-        const nextHistory = normalizeHistory(sessionDetail.history);
-        const appendedMessages = shouldAnnounceNewMessages(
-            options,
-            sessionName,
-            sessionState.currentSessionName,
-            sessionState.currentSessionHistory,
-        )
-            ? findAppendedMessages(sessionState.currentSessionHistory, nextHistory)
+        const previous = sessionState.currentSessionHistory;
+        const incoming = normalizeHistory(sessionDetail.history);
+        const append = sessionDetail.mode === "append" && sessionName === previousSessionName;
+        const nextHistory = append ? previous.concat(incoming) : incoming;
+        const announce = shouldAnnounceNewMessages(options, sessionName, previousSessionName, previous);
+        const appendedMessages = announce
+            ? (append ? incoming : findAppendedMessages(previous, nextHistory))
             : [];
-
+        revision = sessionDetail.revision || "";
         sessionState.currentSessionName = sessionName;
         sessionState.currentSessionUpdatedAt = String(sessionDetail.updated_at || "").trim();
         sessionState.currentSessionHistory = nextHistory;
@@ -289,17 +293,25 @@ export function createSessionsModule(deps) {
         }
 
         DOM.sessionLabel.textContent = t("console.sessionLabel", { session: sessionName });
-        window.localStorage.setItem("echobot.web.session", sessionName);
+        rememberShellSessionName(sessionName);
         sidebar.syncRouteModeSelect();
         renderSessionSettings();
         runtimeHooks.afterSessionChange(sessionName);
 
-        renderSessionHistory(nextHistory, {
+        const pane = DOM.messages;
+        const keepPosition = options.preserveRuntimeSelection && pane
+            && pane.scrollHeight - pane.clientHeight - pane.scrollTop > 48;
+        const oldTop = pane?.scrollTop;
+        // Remove the empty history placeholder on the very first message.
+        renderSessionHistory(append ? incoming : nextHistory, {
+            append: append && previous.length > 0,
+            preserveScroll: keepPosition,
             addMessage: addMessage,
             addSystemMessage: addSystemMessage,
             clearMessages: clearMessages,
             t: t,
         });
+        if (keepPosition && (!append || !previous.length)) pane.scrollTop = oldTop;
         sidebar.renderSessionList(sessionState.sessions);
         sidebar.updateSessionSidebarSummary();
         void roleHooks.syncRolePanelForCurrentSession();

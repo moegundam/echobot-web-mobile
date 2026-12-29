@@ -48,3 +48,7 @@ docs/
 tests/
 scripts/
 example_projects/
+
+echobot/app/web/dist/
+.ci/node_modules/
+ci-output/

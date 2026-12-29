@@ -1,25 +1,34 @@
-import { initShellI18n } from "./shell-i18n.js?v=language-menu-1&uiux=2";
+import { createPageStatus } from "./modules/page-status.js";
+import { createDirtyFormGuard } from "./modules/dirty-form-guard.js";
+import { adminSessionQuery, sessionPage } from "./features/sessions/list.js";
+import { optimizationEnabled } from "./modules/optimizations.js";
+import { initShellI18n } from "./shell-i18n.js?v=language-menu-1&uiux=2&scope=sessions";
 import { initShellDisplayMode } from "./shell-display-mode.js?v=session-centered-2";
 import { requestJson } from "./modules/api.js";
 import {
     initShellSessionLinks,
     rememberShellSessionName,
 } from "./shell-session-links.js?v=admin-sessions-1";
-import { routeModeLabel } from "./features/sessions/route-mode.js?v=admin-boundary-1";
+import { normalizeRouteMode as normalizeRoute, routeModeLabel } from "./features/sessions/route-mode.js";
+import { initSetupNavigation } from "./modules/admin-workspace.js";
 
 const state = {
     sessions: [],
+    page: 1,
+    pagination: { total: 0, pages: 1 },
+    pageRequest: null,
+    legacySessionList: false,
     characters: [],
     channelIntegrations: [],
     editingSessionName: "",
     busy: false,
-    loaded: false,
     statusKey: "sessions.loading",
     statusParams: {},
     statusRaw: "",
 };
 
 const DOM = {
+    newButton: document.getElementById("sessions-new"),
     createForm: document.getElementById("sessions-create-form"),
     create: document.getElementById("sessions-create"),
     createName: document.getElementById("sessions-create-name"),
@@ -36,19 +45,73 @@ const DOM = {
     editSave: document.getElementById("sessions-edit-save"),
     editCancel: document.getElementById("sessions-edit-cancel"),
     list: document.getElementById("sessions-list"),
+    browser: document.getElementById("sessions-browser"),
+    search: document.getElementById("sessions-search"),
+    filter: document.getElementById("sessions-filter"),
+    prev: document.getElementById("sessions-prev"),
+    next: document.getElementById("sessions-next"),
+    range: document.getElementById("sessions-range"),
     refresh: document.getElementById("sessions-refresh"),
     status: document.getElementById("sessions-status"),
 };
 
+let setupNavigation = null;
+let searchTimer = null;
+let choicesGeneration = 0;
 const i18n = initShellI18n({
     onChange: () => {
         displayMode.refresh();
         render();
         refreshStatus();
+        setupNavigation?.refresh();
     },
+});
+const { refreshStatus, setStatusKey, setRawStatus } = createPageStatus({
+    state,
+    output: DOM.status,
+    t: i18n.t,
+    restoreKey: true,
+    trim: true,
 });
 const displayMode = initShellDisplayMode({ t: i18n.t });
 initShellSessionLinks();
+const creationGuard = createDirtyFormGuard({ form: DOM.createForm });
+const bindingGuard = createDirtyFormGuard({
+    form: DOM.editForm,
+    confirmDiscard: () => window.confirm(i18n.t("admin.unsavedChangesConfirm")),
+});
+setupNavigation = initSetupNavigation({ step: 3, t: i18n.t, onSkip: renderList });
+
+function showPage(page) {
+    if (usesAdminSessionList()) {
+        void loadSessions(page);
+        return;
+    }
+    state.page = page;
+    renderList();
+}
+DOM.search.addEventListener("input", () => {
+    if (!usesAdminSessionList()) {
+        showPage(1);
+        return;
+    }
+    state.pageRequest?.abort();
+    state.pageRequest = null;
+    DOM.list.setAttribute("aria-busy", "true");
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => void loadSessions(1), 250);
+});
+window.addEventListener("pagehide", () => {
+    clearTimeout(searchTimer);
+    state.pageRequest?.abort();
+    state.pageRequest = null;
+});
+window.addEventListener("pageshow", event => {
+    if (event.persisted) void loadSessions();
+});
+DOM.filter.addEventListener("change", () => showPage(1));
+DOM.prev.addEventListener("click", () => showPage(state.page - 1));
+DOM.next.addEventListener("click", () => showPage(state.page + 1));
 
 DOM.createForm?.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -80,119 +143,162 @@ DOM.editCancel?.addEventListener("click", () => {
     clearEditForm();
 });
 DOM.refresh?.addEventListener("click", () => {
-    void loadSessions();
+    void refreshWorkspace();
 });
-DOM.list?.addEventListener("click", (event) => {
-    const button = event.target.closest("[data-session-action]");
-    if (!button) {
-        return;
-    }
-    const action = String(button.dataset.sessionAction || "");
-    const sessionName = String(button.dataset.sessionName || "");
-    if (action === "console") {
-        void useInConsole(sessionName);
-    } else if (action === "edit") {
-        void editSession(sessionName);
-    } else if (action === "rename") {
-        void renameSession(sessionName);
-    } else if (action === "delete") {
-        void deleteSession(sessionName);
-    }
+DOM.list?.addEventListener("click", event => {
+    const trigger = event.target.closest('[data-session-action="more"]');
+    if (trigger) openMoreActions(trigger, trigger.dataset.sessionName);
 });
 
-void loadSessions();
+DOM.newButton.addEventListener("click", () => showCreation(DOM.createForm.hidden));
+window.addEventListener("hashchange", () => showCreation(location.hash === "#new"));
+void refreshWorkspace().then(() => {
+    if (location.hash === "#new") showCreation(true);
+});
 
-async function loadSessions() {
-    setBusy(true);
-    state.loaded = false;
+function showCreation(open) {
+    DOM.createForm.hidden = !open;
+    DOM.newButton.setAttribute("aria-expanded", String(open));
+    if (open) DOM.createName.focus();
+    else {
+        if (location.hash === "#new") history.replaceState(null, "", location.pathname + location.search);
+        DOM.newButton.focus();
+    }
+}
+
+function usesAdminSessionList() {
+    return optimizationEnabled("sessionList") && !state.legacySessionList;
+}
+
+async function refreshWorkspace() {
+    // Page changes only need summaries. Load the form choices independently.
+    await Promise.all([loadSessions(), loadChoices()]);
+}
+
+async function loadChoices() {
+    const generation = ++choicesGeneration;
+    const [characters, channels] = await Promise.allSettled([
+        requestJson("/api/character-profiles"),
+        requestJson("/api/channel-integrations"),
+    ]);
+    if (generation !== choicesGeneration) return;
+    if (Array.isArray(characters.value?.characters)) state.characters = characters.value.characters;
+    if (Array.isArray(channels.value?.integrations)) state.channelIntegrations = channels.value.integrations;
+    renderCreateOptions();
+}
+
+async function fetchList(page, signal) {
+    if (usesAdminSessionList()) {
+        const params = adminSessionQuery({ query: DOM.search.value, mode: DOM.filter.value, page });
+        try {
+            const result = await requestJson("/api/admin/sessions?" + params, {signal, cache: "no-store"});
+            if (!Array.isArray(result?.items) || result.items.length > 50) {
+                throw new Error(i18n.t("admin.unknown"));
+            }
+            return result;
+        } catch (error) {
+            // Only an older server missing this route should trigger the compatibility path.
+            if (signal.aborted || error.status !== 404) throw error;
+            state.legacySessionList = true;
+        }
+    }
+    const items = await requestJson("/api/sessions", {signal});
+    return {items, total: items.length, page, pages: 1};
+}
+
+async function loadSessions(page = state.page) {
+    clearTimeout(searchTimer);
+    state.pageRequest?.abort();
+    const controller = new AbortController();
+    state.pageRequest = controller;
+    DOM.list.setAttribute("aria-busy", "true");
     setStatusKey("sessions.loading");
     try {
-        const [sessions, characters, channelIntegrations] = await Promise.all([
-            requestJson("/api/sessions"),
-            requestJson("/api/character-profiles").catch((error) => {
-                console.warn("Unable to load characters for session creation", error);
-                return { characters: [] };
-            }),
-            requestJson("/api/channel-integrations").catch((error) => {
-                console.warn("Unable to load channel integrations for session creation", error);
-                return { integrations: [] };
-            }),
-        ]);
-        state.sessions = Array.isArray(sessions) ? sessions : [];
-        state.characters = Array.isArray(characters.characters)
-            ? characters.characters
-            : [];
-        state.channelIntegrations = Array.isArray(channelIntegrations.integrations)
-            ? channelIntegrations.integrations
-            : [];
-        state.loaded = true;
-        render();
-        setStatusKey("sessions.ready", { count: state.sessions.length });
+        const result = await fetchList(page, controller.signal);
+        if (controller.signal.aborted) return;
+        state.sessions = result.items;
+        state.pagination = { total: result.total, pages: result.pages };
+        state.page = result.page;
+        renderList();
+        setStatusKey("sessions.ready", { count: result.items.length });
     } catch (error) {
-        console.error(error);
-        state.loaded = false;
+        if (controller.signal.aborted) return;
         state.sessions = [];
-        render();
-        setRawStatus(i18n.t("sessions.loadFailed", {
-            message: error.message || String(error),
-        }));
+        state.pagination = { total: 0, pages: 1 };
+        state.page = 1;
+        DOM.list.replaceChildren();
+        DOM.range.textContent = "";
+        DOM.prev.disabled = DOM.next.disabled = true;
+        setStatusKey("sessions.loadFailed", {message: error.message || String(error)});
     } finally {
-        setBusy(false);
+        if (state.pageRequest === controller) {
+            state.pageRequest = null;
+            DOM.list.setAttribute("aria-busy", "false");
+        }
     }
 }
 
 function render() {
-    if (!DOM.list) {
-        return;
-    }
     renderCreateOptions();
-    DOM.list.innerHTML = "";
-    if (!state.sessions.length) {
+    renderList();
+}
+
+function renderList() {
+    const enabled = optimizationEnabled("sessionList");
+    DOM.browser.hidden = !enabled;
+    const page = usesAdminSessionList()
+        ? { ...state.pagination, current: state.page, items: state.sessions }
+        : sessionPage(state.sessions, {
+            query: enabled ? DOM.search.value : "",
+            mode: enabled ? DOM.filter.value : "",
+            page: state.page,
+            size: enabled ? 50 : Math.max(1, state.sessions.length),
+        });
+    state.page = page.current;
+    DOM.prev.disabled = page.current <= 1;
+    DOM.next.disabled = page.current >= page.pages;
+    DOM.range.textContent = i18n.t("sessions.range", {
+        count: page.total, page: page.current, pages: page.pages,
+    });
+    DOM.list.replaceChildren();
+    if (!page.total) {
         const empty = document.createElement("p");
         empty.className = "session-admin-empty";
-        empty.textContent = i18n.t("sessions.empty");
+        const filtered = enabled && (DOM.search.value.trim() || DOM.filter.value);
+        empty.textContent = i18n.t(filtered ? "sessions.noResults" : "sessions.empty");
         DOM.list.appendChild(empty);
         return;
     }
-    state.sessions.forEach((session) => {
-        DOM.list.appendChild(buildSessionCard(session));
-    });
+    const fragment = document.createDocumentFragment();
+    for (const session of page.items) fragment.appendChild(buildSessionCard(session));
+    DOM.list.appendChild(fragment);
 }
 
 function renderCreateOptions() {
-    renderCharacterOptions(DOM.createCharacter);
-    renderCharacterOptions(DOM.editCharacter);
-    renderChannelTypeOptions(DOM.createChannelType);
-    renderChannelTypeOptions(DOM.editChannelType);
-    renderChannelIntegrationOptions(DOM.createChannelIntegration);
-    renderChannelIntegrationOptions(DOM.editChannelIntegration);
+    const characters = [
+        ["", i18n.t("sessions.useDefaultCharacter")],
+        ...state.characters.map(({ name }) => [String(name || ""), String(name || "")]),
+    ];
+    const integrations = [
+        ["", i18n.t("sessions.noChannelIntegration")],
+        ...state.channelIntegrations.map(item => [String(item.id || ""), channelLabel(item)]),
+    ];
+    const types = channelTypeOptions();
+    for (const form of ["create", "edit"]) {
+        renderOptions(DOM[form + "Character"], characters);
+        renderOptions(DOM[form + "ChannelType"], types);
+        renderOptions(DOM[form + "ChannelIntegration"], integrations);
+    }
 }
 
-function renderCharacterOptions(select) {
-    if (!select) {
-        return;
-    }
-    const selectedValue = select.value;
-    select.replaceChildren();
-    const emptyOption = document.createElement("option");
-    emptyOption.value = "";
-    emptyOption.textContent = i18n.t("sessions.useDefaultCharacter");
-    select.appendChild(emptyOption);
-    state.characters.forEach((character) => {
-        const option = document.createElement("option");
-        option.value = String(character.name || "");
-        option.textContent = String(character.name || "");
-        select.appendChild(option);
-    });
-    select.value = selectedValue;
+function renderOptions(select, options) {
+    if (!select) return;
+    const selected = select.value;
+    select.replaceChildren(...options.map(([value, label]) => new Option(label, value)));
+    select.value = selected;
 }
 
-function renderChannelTypeOptions(select) {
-    if (!select) {
-        return;
-    }
-    const selectedValue = select.value;
-    select.replaceChildren();
+function channelTypeOptions() {
     const options = [
         ["", i18n.t("sessions.noChannelBinding")],
         ["web", i18n.t("channels.web")],
@@ -211,32 +317,7 @@ function renderChannelTypeOptions(select) {
         existingTypes.add(type);
         options.push([type, channelLabel(integration)]);
     });
-    options.forEach(([value, label]) => {
-        const option = document.createElement("option");
-        option.value = value;
-        option.textContent = label;
-        select.appendChild(option);
-    });
-    select.value = selectedValue;
-}
-
-function renderChannelIntegrationOptions(select) {
-    if (!select) {
-        return;
-    }
-    const selectedValue = select.value;
-    select.replaceChildren();
-    const emptyOption = document.createElement("option");
-    emptyOption.value = "";
-    emptyOption.textContent = i18n.t("sessions.noChannelIntegration");
-    select.appendChild(emptyOption);
-    state.channelIntegrations.forEach((integration) => {
-        const option = document.createElement("option");
-        option.value = String(integration.id || "");
-        option.textContent = channelLabel(integration);
-        select.appendChild(option);
-    });
-    select.value = selectedValue;
+    return options;
 }
 
 function buildSessionCard(session) {
@@ -278,14 +359,15 @@ function buildSessionCard(session) {
 
     const actions = document.createElement("div");
     actions.className = "session-admin-card-actions";
-    actions.appendChild(buildActionButton("sessions.useInConsole", "console", sessionName));
-    actions.appendChild(buildSessionLink("sessions.openStage", `/stage?session_name=${encodeURIComponent(sessionName)}`));
-    actions.appendChild(buildSessionLink("sessions.openMessenger", `/messenger?session_name=${encodeURIComponent(sessionName)}`));
-    actions.appendChild(buildActionButton("sessions.edit", "edit", sessionName));
-    actions.appendChild(buildActionButton("sessions.rename", "rename", sessionName));
-    actions.appendChild(buildActionButton("sessions.delete", "delete", sessionName, { danger: true }));
+    actions.appendChild(buildSessionLink(
+        "sessions.continueChat",
+        `/messenger?session_name=${encodeURIComponent(sessionName)}`,
+        { action: "continue", primary: true },
+    ));
+    actions.appendChild(buildActionButton("sessions.moreActions", "more", sessionName, {
+        ariaLabelKey: "sessions.moreActionsFor",
+    }));
     card.appendChild(actions);
-
     return card;
 }
 
@@ -296,17 +378,63 @@ function buildActionButton(labelKey, action, sessionName, options = {}) {
     button.dataset.sessionName = sessionName;
     button.disabled = state.busy;
     button.textContent = i18n.t(labelKey);
+    if (options.ariaLabelKey) {
+        button.setAttribute("aria-label", i18n.t(options.ariaLabelKey, { session: sessionName }));
+        button.setAttribute("aria-haspopup", "dialog");
+    }
     if (options.danger) {
         button.className = "session-admin-danger";
     }
     return button;
 }
 
-function buildSessionLink(labelKey, href) {
+function buildSessionLink(labelKey, href, options = {}) {
     const link = document.createElement("a");
-    link.href = href;
+    const setup = new URLSearchParams(location.search).get("setup") === "1";
+    link.href = setup && href.startsWith("/messenger?") ? `${href}&setup=1` : href;
     link.textContent = i18n.t(labelKey);
+    if (options.action) {
+        link.dataset.sessionAction = options.action;
+    }
+    if (options.primary) {
+        link.className = "session-admin-primary-action";
+    }
     return link;
+}
+
+function openMoreActions(trigger, sessionName) {
+    const dialog = document.createElement("dialog");
+    dialog.className = "session-action-dialog";
+    dialog.dataset.sessionActionsFor = sessionName;
+    dialog.setAttribute("aria-label", i18n.t("sessions.moreActionsFor", { session: sessionName }));
+    const title = document.createElement("h2");
+    title.textContent = sessionName;
+    dialog.appendChild(title);
+    const actions = document.createElement("div");
+    actions.className = "session-action-dialog-actions";
+    actions.appendChild(buildSessionLink("sessions.openStage", `/stage?session_name=${encodeURIComponent(sessionName)}`));
+    actions.appendChild(buildActionButton("sessions.useInConsole", "console", sessionName));
+    actions.appendChild(buildActionButton("sessions.edit", "edit", sessionName));
+    actions.appendChild(buildActionButton("sessions.rename", "rename", sessionName));
+    actions.appendChild(buildActionButton("sessions.delete", "delete", sessionName, { danger: true }));
+    actions.appendChild(buildActionButton("work.close", "close-more", sessionName));
+    dialog.appendChild(actions);
+    dialog.addEventListener("click", event => {
+        const button = event.target.closest("button[data-session-action]");
+        if (!button && event.target !== dialog) return;
+        dialog.close();
+        const action = button?.dataset.sessionAction;
+        if (action === "console") void useInConsole(sessionName);
+        if (action === "edit") void editSession(sessionName);
+        if (action === "rename") void renameSession(sessionName);
+        if (action === "delete") void deleteSession(sessionName);
+    });
+    dialog.addEventListener("close", () => {
+        dialog.remove();
+        if (document.activeElement === document.body) trigger.focus();
+    }, { once: true });
+    document.body.appendChild(dialog);
+    dialog.showModal();
 }
 
 async function createSession() {
@@ -329,7 +457,7 @@ async function createSession() {
     setBusy(true);
     setStatusKey("sessions.creating");
     try {
-        await requestJson("/api/sessions", {
+        const created = await requestJson("/api/sessions", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -340,12 +468,18 @@ async function createSession() {
                 channel_integration_id: channelIntegrationId || undefined,
             }),
         });
+        showCreation(false);
         rememberShellSessionName(nextName);
         if (DOM.createName) {
             DOM.createName.value = "";
+            creationGuard.clear();
         }
         await loadSessions();
         setStatusKey("sessions.created", { session: nextName });
+        const confirmedName = String(created && created.name || "").trim();
+        if (new URLSearchParams(location.search).get("setup") === "1" && confirmedName) {
+            setupNavigation?.setSession(confirmedName);
+        }
     } catch (error) {
         console.error(error);
         setRawStatus(i18n.t("sessions.createFailed", {
@@ -419,12 +553,9 @@ function sessionChannelLabel(session) {
     return i18n.t("sessions.noChannelBinding");
 }
 
+// An unset mode on the management form must keep its chat-only default.
 function normalizeRouteMode(routeMode) {
-    const value = String(routeMode || "").trim().toLowerCase();
-    if (value === "agent") {
-        return "force_agent";
-    }
-    return ["chat_only", "auto", "force_agent"].includes(value) ? value : "chat_only";
+    return normalizeRoute(routeMode, "chat_only");
 }
 
 async function useInConsole(sessionName) {
@@ -487,10 +618,14 @@ async function editSession(sessionName) {
     if (!normalizedName || state.busy) {
         return;
     }
+    if (!bindingGuard.confirmDiscard()) return;
     setBusy(true);
     setStatusKey("sessions.loadingBinding", { session: normalizedName });
     try {
-        const detail = await requestJson(`/api/sessions/${encodeURIComponent(normalizedName)}`);
+        const detail = optimizationEnabled("sessionList")
+            ? state.sessions.find(item => item.name === normalizedName)
+            : await requestJson(`/api/sessions/${encodeURIComponent(normalizedName)}`);
+        if (!detail) throw new Error(i18n.t("sessions.noResults"));
         state.editingSessionName = normalizedName;
         if (DOM.editTitle) {
             DOM.editTitle.textContent = i18n.t("sessions.editBindingFor", {
@@ -523,6 +658,7 @@ async function editSession(sessionName) {
     } finally {
         setBusy(false);
     }
+    if (state.editingSessionName === normalizedName) DOM.editCharacter?.focus();
 }
 
 async function saveSessionBinding() {
@@ -543,7 +679,10 @@ async function saveSessionBinding() {
     try {
         await requestJson(`/api/sessions/${encodeURIComponent(sessionName)}/configuration`, {
             method: "PUT",
-            headers: { "Content-Type": "application/json" },
+            headers: {
+                "Content-Type": "application/json",
+                ...(optimizationEnabled("sessionList") ? { Prefer: "return=minimal" } : {}),
+            },
             body: JSON.stringify({
                 role_name: roleName || "default",
                 route_mode: routeMode || "chat_only",
@@ -565,6 +704,7 @@ async function saveSessionBinding() {
 }
 
 function clearEditForm() {
+    bindingGuard.clear();
     state.editingSessionName = "";
     if (DOM.editForm) {
         DOM.editForm.hidden = true;
@@ -622,25 +762,6 @@ function setBusy(isBusy) {
     DOM.list?.querySelectorAll("button").forEach((button) => {
         button.disabled = isBusy;
     });
-}
-
-function setStatusKey(key, params = {}) {
-    state.statusKey = key;
-    state.statusParams = params;
-    state.statusRaw = "";
-    refreshStatus();
-}
-
-function setRawStatus(text) {
-    state.statusRaw = String(text || "").trim();
-    refreshStatus();
-}
-
-function refreshStatus() {
-    if (!DOM.status) {
-        return;
-    }
-    DOM.status.textContent = state.statusRaw || i18n.t(state.statusKey, state.statusParams);
 }
 
 function formatTimestamp(value) {

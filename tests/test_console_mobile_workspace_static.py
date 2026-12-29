@@ -5,13 +5,15 @@ import re
 import unittest
 from pathlib import Path
 
+from echobot.app.console_template import assemble_console
+
 
 WEB_ROOT = Path(__file__).resolve().parents[1] / "echobot" / "app" / "web"
 
 
 class ConsoleMobileWorkspaceStaticTests(unittest.TestCase):
     def test_mobile_workspace_uses_existing_console_regions(self) -> None:
-        html = (WEB_ROOT / "index.html").read_text(encoding="utf-8")
+        html = assemble_console(WEB_ROOT)
         dom_js = (WEB_ROOT / "core" / "dom.js").read_text(encoding="utf-8")
         store_js = (WEB_ROOT / "core" / "store.js").read_text(encoding="utf-8")
 
@@ -145,7 +147,7 @@ class ConsoleMobileWorkspaceStaticTests(unittest.TestCase):
         )
 
     def test_console_core_modules_share_one_import_map_identity(self) -> None:
-        html = (WEB_ROOT / "index.html").read_text(encoding="utf-8")
+        html = assemble_console(WEB_ROOT)
         versioned_direct_imports: list[str] = []
         for path in WEB_ROOT.rglob("*.js"):
             source = path.read_text(encoding="utf-8")

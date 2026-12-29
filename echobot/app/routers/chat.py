@@ -93,7 +93,9 @@ async def run_chat_stream(
     runtime=Depends(get_app_runtime),
     access_role: AccessRole = Depends(get_request_access_role),
 ) -> StreamingResponse:
-    queue: asyncio.Queue[bytes | None] = asyncio.Queue()
+    # Keep a slow client from buffering an entire generation in this process.
+    queue: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=32)
+    disconnected = asyncio.Event()
 
     async def on_chunk(chunk: str) -> None:
         await queue.put(
@@ -195,11 +197,11 @@ async def run_chat_stream(
                 )
             )
         finally:
-            await queue.put(None)
-
-    producer_task = asyncio.create_task(produce())
+            if not disconnected.is_set():
+                await queue.put(None)
 
     async def body():
+        producer_task = asyncio.create_task(produce())
         try:
             while True:
                 payload = await queue.get()
@@ -207,6 +209,7 @@ async def run_chat_stream(
                     break
                 yield payload
         finally:
+            disconnected.set()
             if not producer_task.done():
                 producer_task.cancel()
             with suppress(asyncio.CancelledError):
@@ -215,7 +218,7 @@ async def run_chat_stream(
     return StreamingResponse(
         body(),
         media_type="application/x-ndjson",
-        headers={"Cache-Control": "no-cache"},
+        headers={"Cache-Control": "private, no-store"},
     )
 
 

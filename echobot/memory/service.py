@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import unicodedata
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -26,6 +27,51 @@ _MAX_CONTENT_BYTES = 16 * 1024
 _MAX_REASON_BYTES = 1024
 _MAX_SOURCE_BYTES = 512
 _QUERY_TOKEN_PATTERN = re.compile(r"[\w-]+", re.UNICODE)
+
+
+def _comparison_text(value: str) -> str:
+    return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
+
+
+def _keep_ranked(
+    ranked: list[tuple[tuple[object, ...], MemoryEntry]],
+    key: tuple[object, ...],
+    entry: MemoryEntry,
+    limit: int,
+) -> None:
+    """Keep only the best items while allowing complete, batched scans."""
+    if len(ranked) < limit:
+        ranked.append((key, entry))
+        return
+    worst_index = max(range(len(ranked)), key=lambda index: ranked[index][0])
+    if key < ranked[worst_index][0]:
+        ranked[worst_index] = (key, entry)
+
+
+_NEGATION = re.compile(r"(?:並不|并不|沒有|没有|不|未|無|无|\b(?:not|never|no)\b\s*)")
+
+
+def _possible_conflicts(entries: list[MemoryEntry]) -> list[dict[str, object]]:
+    """Surface similar statements for human review, never apply a decision."""
+    results = []
+    texts = [_comparison_text(entry.content) for entry in entries]
+    tokens = [_search_tokens(text) for text in texts]
+    positive_forms = [_NEGATION.sub("", text).strip() for text in texts]
+    for i, first in enumerate(texts):
+        for j in range(i + 1, len(texts)):
+            if first == texts[j]:
+                continue
+            if positive_forms[i] and positive_forms[i] == positive_forms[j]:
+                reason = "possible_negation"
+            else:
+                overlap = len(tokens[i] & tokens[j])
+                if overlap < 2 or overlap * 2 < len(tokens[i] | tokens[j]):
+                    continue
+                reason = "overlapping_terms_need_review"
+            results.append({
+                "entry_ids": [entries[i].memory_id, entries[j].memory_id], "reason": reason,
+            })
+    return results
 
 
 class ScopedMemoryService:
@@ -236,30 +282,81 @@ class ScopedMemoryService:
             raise ValueError("min_score must be between 0 and 1")
         scopes = self._search_scopes(context)
         now = self._now()
-        candidates = self.repository.list_search_candidates(
+        candidates = self.repository.iter_search_candidates(
             owner_user_id=self.owner_user_id,
             scopes=scopes,
             active_at=now,
         )
         query_tokens = _search_tokens(cleaned_query)
         scope_priority = {scope: index for index, scope in enumerate(scopes)}
-        scored: list[tuple[int, float, float, str, MemoryEntry]] = []
+        limit = max(1, min(int(max_results), 50))
+        scored: list[tuple[tuple[int, float, float, str], MemoryEntry]] = []
         for entry in candidates:
             score = _text_score(entry.content, cleaned_query, query_tokens)
             if score < float(min_score):
                 continue
-            scored.append(
-                (
+            key = (
                     scope_priority[(entry.scope_kind, entry.scope_key)],
                     -score,
                     -entry.updated_at.timestamp(),
                     entry.memory_id,
-                    entry,
-                )
             )
-        scored.sort(key=lambda item: item[:4])
-        limit = max(1, min(int(max_results), 50))
-        return [item[4] for item in scored[:limit]]
+            _keep_ranked(scored, key, entry, limit)
+        scored.sort(key=lambda item: item[0])
+        return [item[1] for item in scored]
+
+    def inspect_context(
+        self,
+        *,
+        context: MemoryScopeContext,
+        query: str = "",
+        max_results: int = 20,
+        max_context_chars: int = 4000,
+    ) -> dict[str, object]:
+        """Return review-only context facts without changing stored memory."""
+        self._require_owner(context.owner_user_id)
+        budget = max(1, min(int(max_context_chars), 32 * 1024))
+        limit = max(1, min(int(max_results), 100))
+        session_name = str(context.session_name or "").strip()
+        if not session_name:
+            raise PermissionError("Session memory scope is required")
+        query_text = _comparison_text(str(query or ""))
+        candidates = self.repository.iter_search_candidates(
+            owner_user_id=self.owner_user_id,
+            scopes=[(
+                MemoryScopeKind.SESSION.value,
+                _normalized_scope_key(session_name, "session"),
+            )],
+            active_at=self._now(),
+            max_entries=None if query_text else limit,
+        )
+        tokens = _search_tokens(query_text)
+        scored: list[tuple[tuple[float, float, str], MemoryEntry]] = []
+        for entry in candidates:
+            score = _text_score(_comparison_text(entry.content), query_text, tokens) if query_text else 1.0
+            if score >= 0.1:
+                key = (-score, -entry.updated_at.timestamp(), entry.memory_id)
+                _keep_ranked(scored, key, entry, limit)
+        scored.sort(key=lambda item: item[0])
+        visible = [item[1] for item in scored]
+        duplicate_index: dict[str, list[str]] = {}
+        for entry in visible:
+            duplicate_index.setdefault(_comparison_text(entry.content), []).append(entry.memory_id)
+        used = 0
+        context_ids: list[str] = []
+        for entry in visible:
+            if used + len(entry.content) > budget:
+                continue
+            context_ids.append(entry.memory_id)
+            used += len(entry.content)
+        return {
+            "entries": visible,
+            "duplicate_groups": [group for group in duplicate_index.values() if len(group) > 1],
+            "possible_conflicts": _possible_conflicts(visible),
+            "context_entry_ids": context_ids,
+            "context_characters": used,
+            "context_budget_characters": budget,
+        }
 
     def review(
         self,
@@ -734,9 +831,25 @@ def _text_score(content: str, query: str, query_tokens: set[str]) -> float:
     folded_content = content.casefold()
     if query.casefold() in folded_content:
         return 1.0
+    folded_query = query.casefold()
+    if _ordered_characters_match(folded_query, folded_content):
+        return 0.5
     if not query_tokens:
         return 0.0
     return len(query_tokens & _search_tokens(content)) / len(query_tokens)
+
+
+def _ordered_characters_match(query: str, content: str) -> bool:
+    """Keep CJK partial-match behavior without treating short ASCII as fuzzy text."""
+    if len(query) < 2 or query.isascii():
+        return False
+    position = 0
+    for character in query:
+        position = content.find(character, position)
+        if position < 0:
+            return False
+        position += 1
+    return True
 
 
 __all__ = ["ScopedMemoryService"]

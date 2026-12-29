@@ -2,9 +2,12 @@
 <html lang="en">
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+    <link rel="manifest" href="/web/assets/echobot.webmanifest">
+    <meta name="theme-color" content="#0f766e">
     <title data-i18n-key="messenger.pageTitle">EchoBot</title>
     <link rel="stylesheet" href="/web/assets/styles/shell-pages.css?v=messenger-file-i18n-1&uiux=3">
+    <link rel="stylesheet" href="/web/assets/styles/phone-workspaces.css?v=p9">
 </head>
 <body class="messenger-page" data-page-title-key="messenger.pageTitle">
     <main id="messenger-root" class="messenger-root">
@@ -13,14 +16,15 @@
                 <h1 data-i18n-key="messenger.heading">EchoBot Messenger</h1>
                 <p id="messenger-status" role="status" aria-live="polite" aria-atomic="true" data-i18n-key="messenger.status.ready">ready</p>
             </div>
-            <div class="language-switcher" data-language-switcher></div>
-            <div class="display-mode-switcher" data-display-mode-switcher></div>
+            <button type="button" class="mobile-toggle" id="messenger-options" aria-controls="messenger-nav messenger-language messenger-display" aria-expanded="false" data-i18n-key="messenger.options">Menu</button>
+            <div id="messenger-language" class="language-switcher" data-language-switcher></div>
+            <div id="messenger-display" class="display-mode-switcher" data-display-mode-switcher></div>
             <label class="session-control">
                 <span data-i18n-key="messenger.session">Session</span>
                 <select id="messenger-session-select" autocomplete="off"></select>
                 <input id="messenger-session" type="hidden" value="default" autocomplete="off">
             </label>
-            <nav class="messenger-quick-nav" aria-label="Messenger quick navigation" data-i18n-aria-label-key="messenger.quickNavAria">
+            <nav id="messenger-nav" class="messenger-quick-nav" aria-label="Messenger quick navigation" data-i18n-aria-label-key="messenger.quickNavAria">
                 <a href="/console" data-operator-only hidden data-i18n-key="admin.console">Console</a>
                 <a href="/stage?session_name=default" data-session-link data-i18n-key="console.openStage">Stage</a>
                 <a href="/guide" data-i18n-key="admin.guide">Guide</a>
@@ -29,11 +33,13 @@
             </nav>
         </header>
         <section id="messenger-runtime-context" class="runtime-context-strip" aria-live="off"></section>
+        <button id="messenger-load-older" type="button" hidden data-i18n-key="messenger.loadOlder">Load earlier messages</button>
         <section id="messenger-messages" class="messenger-messages">
             <p id="messenger-empty-state" class="messenger-empty-state" data-i18n-key="console.emptySessionStart">This session has no messages yet. Start chatting.</p>
         </section>
         <form id="messenger-form" class="messenger-composer">
-            <div class="messenger-input-tools">
+            <button type="button" class="mobile-toggle" id="messenger-tools" aria-expanded="false" aria-controls="messenger-input-tools" data-i18n-key="messenger.tools">Voice, file or URL</button>
+            <div class="messenger-input-tools" id="messenger-input-tools">
                 <button id="messenger-record" type="button" data-i18n-key="messenger.startRecording">Start recording</button>
                 <label>
                     <span data-i18n-key="messenger.urlInput">URL</span>
@@ -51,7 +57,10 @@
             <div id="messenger-attachments" class="messenger-attachments" aria-live="polite"></div>
             <label id="messenger-input-label" class="messenger-message-label" for="messenger-input" data-i18n-key="messenger.inputPlaceholder">Type a message</label>
             <textarea id="messenger-input" rows="3" aria-labelledby="messenger-input-label" placeholder="Type a message" data-i18n-placeholder-key="messenger.inputPlaceholder"></textarea>
-            <button id="messenger-send" type="submit" data-i18n-key="messenger.send">Send</button>
+            <div class="messenger-submit-row">
+                <button id="messenger-send" type="submit" data-i18n-key="messenger.send">Send</button>
+                <button id="messenger-stop" type="button" hidden data-i18n-key="messenger.stop">Stop</button>
+            </div>
         </form>
     </main>
     <script type="module" src="/web/assets/messenger-app.js?v=session-runtime-p1-3&uiux=2"></script>

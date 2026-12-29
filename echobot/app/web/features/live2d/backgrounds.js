@@ -1,3 +1,4 @@
+import { viewFetch } from "../../modules/private-view.js";
 import { DOM } from "../../core/dom.js";
 import { appState, live2dState } from "../../core/store.js";
 import {
@@ -667,7 +668,7 @@ export function createStageBackgroundController(deps) {
             const formData = new FormData();
             formData.append("image", file);
 
-            const response = await fetch("/api/web/stage/backgrounds", {
+            const response = await viewFetch("/api/web/stage/backgrounds", {
                 method: "POST",
                 body: formData,
             });

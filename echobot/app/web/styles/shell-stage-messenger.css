@@ -1,0 +1,650 @@
+
+.stage-menu-section {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+}
+
+.stage-language-switcher {
+    padding: 9px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.06);
+}
+
+.stage-language-switcher .shell-language-select-label {
+    color: rgba(255, 255, 255, 0.76);
+}
+
+.stage-language-switcher .shell-language-select {
+    border-color: rgba(255, 255, 255, 0.2);
+}
+
+.stage-display-mode-switcher {
+    padding: 9px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.06);
+}
+
+.stage-display-mode-switcher .shell-display-mode-select-label {
+    color: rgba(255, 255, 255, 0.76);
+}
+
+.stage-display-mode-switcher .shell-display-mode-select {
+    border-color: rgba(255, 255, 255, 0.2);
+}
+
+.messenger-root {
+    display: grid;
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    gap: 12px;
+    padding: 12px;
+}
+
+.messenger-header,
+.messenger-composer,
+.runtime-context-strip,
+.admin-header,
+.admin-grid,
+.admin-health,
+.session-admin-panel,
+.openwebui-status-panel,
+.deployment-guided-panel,
+.deployment-command-panel {
+    border: 1px solid var(--shell-line);
+    border-radius: 8px;
+    background: rgba(255, 253, 248, 0.94);
+    box-shadow: 0 10px 24px rgba(32, 40, 45, 0.08);
+}
+
+.messenger-header {
+    display: grid;
+    gap: 12px;
+    padding: 14px;
+}
+
+.admin-header {
+    display: grid;
+    gap: 12px;
+}
+
+.runtime-context-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    min-width: 0;
+    padding: 10px 12px;
+}
+
+.runtime-context-chip {
+    display: inline-flex;
+    gap: 5px;
+    align-items: center;
+    min-width: 0;
+    max-width: 100%;
+    padding: 5px 8px;
+    border: 1px solid rgba(39, 49, 55, 0.12);
+    border-radius: 8px;
+    background: var(--shell-surface-strong);
+    color: var(--shell-text);
+    font-size: 0.82rem;
+}
+
+.runtime-context-chip strong {
+    color: var(--shell-muted);
+    font-weight: 600;
+}
+
+.runtime-context-chip span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.messenger-header h1,
+.admin-header h1 {
+    margin: 0;
+    font-size: 1.25rem;
+    line-height: 1.2;
+}
+
+.messenger-header p,
+.admin-header p {
+    margin: 5px 0 0;
+    color: var(--shell-muted);
+}
+
+.session-control {
+    display: grid;
+    gap: 6px;
+    color: var(--shell-muted);
+    font-size: 0.86rem;
+}
+
+.session-control input,
+.session-control select {
+    min-height: 42px;
+    padding: 8px 10px;
+}
+
+.stage-session-control {
+    min-width: 0;
+    padding: 9px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 8px;
+    color: rgba(255, 255, 255, 0.76);
+    background: rgba(255, 255, 255, 0.06);
+}
+
+.stage-session-control select {
+    min-width: 0;
+    border-color: rgba(255, 255, 255, 0.2);
+}
+
+.stage-context-list {
+    display: grid;
+    gap: 8px;
+    margin: 0;
+}
+
+.stage-context-list div {
+    display: grid;
+    grid-template-columns: minmax(72px, auto) minmax(0, 1fr);
+    gap: 10px;
+    align-items: start;
+    padding: 9px 0;
+    border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.stage-context-list dt {
+    color: rgba(255, 255, 255, 0.56);
+    font-size: 0.78rem;
+}
+
+.stage-context-list dd {
+    margin: 0;
+    color: rgba(255, 255, 255, 0.88);
+    font-size: 0.84rem;
+    overflow-wrap: anywhere;
+}
+
+.messenger-messages {
+    display: grid;
+    align-content: start;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 4px 0;
+}
+
+.messenger-empty-state {
+    align-self: center;
+    justify-self: center;
+    max-width: 34rem;
+    margin: clamp(36px, 12vh, 96px) 20px;
+    color: var(--shell-muted);
+    line-height: 1.5;
+    text-align: center;
+}
+
+.message {
+    display: grid;
+    gap: 5px;
+    margin: 0 0 12px;
+}
+
+.message-label {
+    color: var(--shell-muted);
+    font-size: 0.78rem;
+}
+
+.message-bubble {
+    max-width: 100%;
+    margin: 0;
+    padding: 11px 12px;
+    border: 1px solid var(--shell-line);
+    border-radius: 8px;
+    background: var(--shell-surface-strong);
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
+
+.message-user .message-bubble {
+    color: #ffffff;
+    background: var(--shell-blue);
+    border-color: rgba(37, 99, 235, 0.2);
+}
+
+.message-assistant .message-bubble {
+    background: #f7fbf9;
+}
+
+.messenger-composer {
+    display: grid;
+    gap: 10px;
+    padding: 12px;
+}
+
+.messenger-message-label {
+    grid-column: 1 / -1;
+    color: var(--shell-muted);
+    font-size: 0.82rem;
+    font-weight: 600;
+}
+
+.messenger-input-tools {
+    display: grid;
+    grid-template-columns: auto minmax(180px, 1fr) auto;
+    gap: 8px;
+    align-items: end;
+    grid-column: 1 / -1;
+}
+
+.messenger-input-tools label {
+    display: grid;
+    gap: 5px;
+    color: var(--shell-muted);
+    font-size: 0.82rem;
+}
+
+.messenger-input-tools input[type="url"],
+.messenger-input-tools button,
+.messenger-file-control {
+    min-height: 38px;
+}
+
+.messenger-file-control {
+    display: grid;
+    gap: 5px;
+    min-width: 0;
+    color: var(--shell-muted);
+    font-size: 0.82rem;
+}
+
+.messenger-file-picker {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 8px;
+    align-items: center;
+    width: min(100%, 280px);
+    min-width: 0;
+}
+
+.messenger-file-input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+.messenger-file-picker button {
+    min-height: 40px;
+    white-space: nowrap;
+}
+
+.messenger-file-summary {
+    min-width: 0;
+    color: var(--shell-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.messenger-attachments {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    grid-column: 1 / -1;
+}
+
+.messenger-attachment-chip {
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+    max-width: 100%;
+    padding: 6px 8px;
+    border: 1px solid var(--shell-line);
+    border-radius: 8px;
+    background: var(--shell-surface-strong);
+    color: var(--shell-text);
+    font-size: 0.82rem;
+}
+
+.messenger-attachment-chip span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.messenger-composer textarea {
+    min-height: 92px;
+    padding: 10px;
+    line-height: 1.4;
+}
+
+@media (max-width: 520px) {
+    .messenger-input-tools {
+        grid-template-columns: 1fr;
+        align-items: stretch;
+    }
+
+    .messenger-file-picker {
+        width: 100%;
+    }
+}
+
+.admin-root {
+    display: grid;
+    align-content: start;
+    gap: 12px;
+    padding: 12px;
+}
+
+.admin-header,
+.admin-health,
+.openwebui-status-panel,
+.deployment-guided-panel,
+.deployment-command-panel {
+    padding: 14px;
+}
+
+.openwebui-status-panel h2,
+.deployment-guided-panel h2,
+.deployment-command-panel h2 {
+    margin: 0 0 12px;
+    font-size: 1rem;
+}
+
+.openwebui-status-grid {
+    display: grid;
+    gap: 8px;
+}
+
+.openwebui-status-card {
+    min-width: 0;
+    padding: 11px 12px;
+    border: 1px solid var(--shell-line);
+    border-radius: 8px;
+    background: var(--shell-surface-strong);
+}
+
+.openwebui-status-card h3 {
+    margin: 0 0 6px;
+    color: var(--shell-muted);
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0;
+}
+
+.openwebui-status-card p {
+    margin: 0;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.openwebui-status-ok p {
+    color: var(--shell-accent-strong);
+}
+
+.openwebui-status-warn p {
+    color: var(--shell-warm);
+}
+
+.openwebui-status-danger p {
+    color: var(--shell-danger);
+}
+
+.openwebui-status-muted p {
+    color: var(--shell-muted);
+}
+
+.openwebui-status-mono p {
+    color: #172026;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.88rem;
+}
+
+.deployment-guided-grid {
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+}
+
+.deployment-guided-field {
+    display: grid;
+    gap: 6px;
+    color: var(--shell-muted);
+    font-size: 0.86rem;
+}
+
+.deployment-guided-field input {
+    min-height: 40px;
+    padding: 8px 10px;
+    cursor: not-allowed;
+}
+
+.deployment-command-output {
+    margin: 0;
+    min-height: 140px;
+    overflow-x: auto;
+    padding: 12px;
+    border: 1px solid var(--shell-line);
+    border-radius: 8px;
+    color: #172026;
+    background: var(--shell-surface-strong);
+    font: 0.84rem/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.models-layout {
+    display: grid;
+    grid-template-columns: minmax(160px, 220px) minmax(0, 1fr);
+    gap: 16px;
+    min-width: 0;
+}
+
+.model-profile-sidebar {
+    display: grid;
+    align-content: start;
+    gap: 10px;
+    min-width: 0;
+}
+
+.model-profile-create {
+    min-height: 42px;
+    background: #172026;
+    color: #ffffff;
+}
+
+.model-profile-list {
+    display: grid;
+    align-content: start;
+    gap: 10px;
+    min-width: 0;
+}
+
+.model-profile-card {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 4px 10px;
+    min-width: 0;
+    min-height: 64px;
+    padding: 12px;
+    border: 1px solid var(--shell-line);
+    border-radius: 8px;
+    color: var(--shell-text);
+    background: var(--shell-surface);
+    text-align: left;
+}
+
+.model-profile-card strong {
+    grid-row: span 2;
+    display: inline-grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 8px;
+    color: #ffffff;
+    background: #1d4ed8;
+    font-size: 0.78rem;
+    overflow: hidden;
+    text-transform: uppercase;
+}
+
+.model-profile-card small {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--shell-muted);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.model-profile-card span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.model-profile-card.is-selected {
+    border-color: #2563eb;
+}
+
+.model-profile-card.is-active strong {
+    background: #047857;
+}
+
+.model-role-bindings {
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+    padding: 14px;
+    border: 1px solid var(--shell-line);
+    border-radius: 8px;
+    background: var(--shell-surface);
+}
+
+.model-role-bindings h2,
+.model-role-bindings p {
+    margin: 0;
+}
+
+.model-role-bindings p,
+.model-role-binding-empty {
+    color: var(--shell-muted);
+}
+
+.model-role-binding-list {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    min-width: 0;
+}
+
+.model-role-binding-row {
+    display: grid;
+    gap: 7px;
+    min-width: 0;
+    color: var(--shell-muted);
+    font-size: 0.88rem;
+}
+
+.model-role-binding-row span {
+    overflow: hidden;
+    color: var(--shell-text);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.model-role-binding-row select {
+    width: 100%;
+    min-width: 0;
+    min-height: 40px;
+    padding: 8px 10px;
+    border: 1px solid var(--shell-line);
+    border-radius: 8px;
+    color: var(--shell-text);
+    background: var(--shell-surface-strong);
+}
+
+.model-profile-form {
+    display: grid;
+    gap: 16px;
+    min-width: 0;
+    padding: 16px;
+    border: 1px solid var(--shell-line);
+    border-radius: 8px;
+    background: var(--shell-surface);
+}
+
+.model-profile-form[data-dirty="true"] {
+    border-color: rgba(217, 119, 6, 0.58);
+    box-shadow: inset 3px 0 0 var(--shell-warm);
+}
+
+.model-profile-form-header,
+.model-profile-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.model-profile-delete {
+    border: 1px solid rgba(180, 35, 24, 0.42);
+    color: var(--shell-danger);
+    background: transparent;
+}
+
+.model-profile-save {
+    color: #ffffff;
+    background: var(--shell-accent-strong);
+    box-shadow: 0 6px 14px rgba(17, 94, 89, 0.2);
+}
+
+.model-profile-activate {
+    border: 1px solid rgba(37, 99, 235, 0.3);
+    color: var(--shell-blue);
+    background: var(--shell-surface-strong);
+}
+
+.model-profile-form h2,
+.model-profile-form h3,
+.model-profile-form p,
+.model-profile-form small {
+    margin: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.model-profile-form p {
+    color: var(--shell-muted);
+}
+
+.model-profile-form label {
+    display: grid;
+    gap: 7px;
+    min-width: 0;
+    color: var(--shell-muted);
+    font-size: 0.88rem;
+}
+
+@media (prefers-color-scheme: dark) {
+    .messenger-header, .messenger-composer, .runtime-context-strip, .admin-header,
+    .admin-grid, .admin-health, .session-admin-panel, .openwebui-status-panel,
+    .deployment-guided-panel, .deployment-command-panel { background: var(--shell-surface); }
+    .message-user .message-bubble { background: #1d4ed8; }
+    .message-assistant .message-bubble { background: var(--shell-surface-strong); }
+    .openwebui-status-mono p, .deployment-command-output { color: var(--shell-text); }
+    .model-profile-save { background: var(--shell-accent); }
+}

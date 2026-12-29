@@ -12,6 +12,10 @@ export function createMemoryModule({
     let activeSessionName = "";
     let loading = false;
     let refreshGeneration = 0;
+    let insights = null;
+    let previewToken = 0;
+    let searchTimer;
+    let previewError = false;
 
     function initialize() {
         const panel = element("console-memory-panel");
@@ -29,6 +33,17 @@ export function createMemoryModule({
         refreshButton?.addEventListener("click", () => {
             void refresh();
         });
+        element("memory-search-input")?.addEventListener("input", () => {
+            clearTimeout(searchTimer);
+            previewToken += 1;
+            const generation = refreshGeneration;
+            const session = activeSessionName;
+            searchTimer = setTimeout(async () => {
+                if (!session || !isCurrentRequest(generation, session)) return;
+                await refreshInsights(generation, session);
+                if (isCurrentRequest(generation, session)) renderInsights();
+            }, 250);
+        });
         list?.addEventListener("click", (event) => {
             const button = event.target.closest("button[data-memory-action]");
             if (!button) {
@@ -40,6 +55,7 @@ export function createMemoryModule({
     }
 
     async function refresh(sessionName = getSessionName()) {
+        clearTimeout(searchTimer);
         const generation = ++refreshGeneration;
         const normalizedSession = String(sessionName || "").trim();
         activeSessionName = normalizedSession;
@@ -64,6 +80,8 @@ export function createMemoryModule({
                 return;
             }
             entries = Array.isArray(payload?.entries) ? payload.entries : [];
+            await refreshInsights(generation, normalizedSession);
+            if (!isCurrentRequest(generation, normalizedSession)) return;
             loading = false;
             render();
         } catch (error) {
@@ -81,10 +99,40 @@ export function createMemoryModule({
         }
     }
 
+    async function refreshInsights(generation, sessionName) {
+        const token = ++previewToken;
+        const search = String(element("memory-search-input")?.value || "").trim();
+        try {
+            const payload = await requestJson("/api/memory/entries/insights", {
+                method: "POST",
+                cache: "no-store",
+                body: JSON.stringify({
+                    session_name: sessionName,
+                    query: search,
+                    max_context_chars: 4000,
+                }),
+            });
+            if (token === previewToken && isCurrentRequest(generation, sessionName)) {
+                previewError = false;
+                insights = payload;
+            }
+        } catch (error) {
+            if (token === previewToken && isCurrentRequest(generation, sessionName)) {
+                insights = null;
+                previewError = true;
+            }
+        }
+    }
+
     function afterSessionChange(sessionName) {
+        clearTimeout(searchTimer);
+        previewError = false;
+        const input = element("memory-search-input");
+        if (input && activeSessionName !== String(sessionName || "").trim()) input.value = "";
         refreshGeneration += 1;
         activeSessionName = String(sessionName || "").trim();
         entries = [];
+        insights = null;
         loading = false;
         setControlsBusy(false);
         render();
@@ -152,6 +200,7 @@ export function createMemoryModule({
             return;
         }
         list.replaceChildren();
+        renderInsights();
         if (!activeSessionName) {
             renderStatus(t("console.memorySelectSession"));
             return;
@@ -170,6 +219,66 @@ export function createMemoryModule({
         renderStatus(t("console.memoryCount", { count: entries.length }));
     }
 
+    function renderInsights() {
+        const budget = element("memory-context-budget");
+        const hints = element("memory-review-hints");
+        const resultList = element("memory-search-result-list");
+        if (!budget || !hints || !resultList) return;
+        resultList.replaceChildren();
+        if (!insights) {
+            budget.textContent = "";
+            hints.textContent = previewError ? t("console.memoryPreviewFailed") : "";
+            return;
+        }
+        budget.textContent = t("console.memoryPreviewBudget", {
+            used:insights.context_characters, limit:insights.context_budget_characters,
+            count:insights.entries?.length || 0,
+        });
+        const duplicateCount = Array.isArray(insights.duplicate_groups) ? insights.duplicate_groups.length : 0;
+        const conflictCount = Array.isArray(insights.possible_conflicts) ? insights.possible_conflicts.length : 0;
+        hints.textContent = [
+            duplicateCount ? t("console.memoryDuplicateHint", { count: duplicateCount }) : "",
+            conflictCount ? t("console.memoryConflictHint", { count: conflictCount }) : "",
+        ].filter(Boolean).join(" ");
+        const duplicateIds = new Set((insights.duplicate_groups || []).flat());
+        const conflictIds = new Set((insights.possible_conflicts || [])
+            .flatMap((item) => item.entry_ids || []));
+        const selectedIds = new Set(insights.context_entry_ids || []);
+        const retrievedIds = new Set(insights.retrieved_entry_ids || []);
+        for (const entry of insights.entries || []) {
+            resultList.append(createInsightRow(entry, {
+                duplicate: duplicateIds.has(entry.memory_id),
+                conflict: conflictIds.has(entry.memory_id),
+                selected: selectedIds.has(entry.memory_id),
+                retrieved: retrievedIds.has(entry.memory_id),
+            }));
+        }
+    }
+
+    function createInsightRow(entry, flags) {
+        const row = document.createElement("article");
+        row.className = "memory-entry-row memory-search-result";
+        const metadata = document.createElement("p");
+        metadata.className = "muted-text memory-provenance";
+        metadata.textContent = t("console.memoryResultMetadata", {
+            id: entry.memory_id,
+            source: [entry.source_kind, entry.source_ref].filter(Boolean).join(" · "),
+        });
+        const content = document.createElement("p");
+        content.className = "memory-entry-content";
+        content.textContent = entry.content;
+        const labels = document.createElement("p");
+        labels.className = "muted-text";
+        labels.textContent = [
+            flags.selected ? t("console.memorySelected") : t("console.memoryNotSelected"),
+            flags.retrieved ? t("console.memoryRetrieved") : "",
+            flags.duplicate ? t("console.memoryDuplicate") : "",
+            flags.conflict ? t("console.memoryConflict") : "",
+        ].filter(Boolean).join(" · ");
+        row.append(metadata, content, labels);
+        return row;
+    }
+
     function createEntryRow(entry) {
         const row = document.createElement("article");
         row.className = "memory-entry-row";
@@ -182,7 +291,7 @@ export function createMemoryModule({
         const provenance = document.createElement("span");
         provenance.className = "muted-text memory-provenance";
         provenance.textContent = t("console.memoryProvenance", {
-            source: entry.source_kind,
+            source: [entry.source_kind, entry.source_ref].filter(Boolean).join(" · "),
             character: entry.source_character_name || t("console.memoryNoCharacter"),
         });
         header.append(statusBadge, provenance);

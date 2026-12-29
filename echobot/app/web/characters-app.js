@@ -1,7 +1,11 @@
-import { initShellI18n } from "./shell-i18n.js?v=language-menu-1&uiux=2";
+import { initCharacterWorkspace } from "./features/character-workspace.js";
+import { createPageStatus } from "./modules/page-status.js";
+import { characterEditor } from "./features/character-draft.js";
+import { initShellI18n } from "./shell-i18n.js?v=language-menu-1&uiux=2&scope=characters";
 import { initShellDisplayMode } from "./shell-display-mode.js?v=session-centered-2";
 import { requestJson } from "./modules/api.js";
 import { createDirtyFormGuard } from "./modules/dirty-form-guard.js";
+import { initSecondaryActionMenu, initSetupNavigation } from "./modules/admin-workspace.js";
 
 const state = {
     payload: null,
@@ -43,7 +47,10 @@ const DOM = {
     packageOverwrite: document.getElementById("character-package-overwrite"),
 };
 
+initSecondaryActionMenu(document.getElementById("character-profile-secondary-actions"));
+
 let committedLanguage = "";
+let setupNavigation = null;
 const i18n = initShellI18n({
     onChange: (nextLanguage) => {
         displayMode.refresh();
@@ -54,7 +61,14 @@ const i18n = initShellI18n({
         committedLanguage = nextLanguage;
         render();
         refreshStatus();
+        setupNavigation?.refresh();
     },
+});
+const { refreshStatus, setStatusKey, setRawStatus } = createPageStatus({
+    state,
+    output: DOM.status,
+    t: i18n.t,
+    restoreKey: true,
 });
 const displayMode = initShellDisplayMode({ t: i18n.t });
 const dirtyGuard = createDirtyFormGuard({
@@ -62,7 +76,24 @@ const dirtyGuard = createDirtyFormGuard({
     elements: [DOM.packageJson, DOM.packageImportName, DOM.packageOverwrite],
     confirmDiscard: () => window.confirm(i18n.t("admin.unsavedChangesConfirm")),
 });
+setupNavigation = initSetupNavigation({
+    step: 2, t: i18n.t, confirmDiscard: () => dirtyGuard.confirmDiscard(),
+});
 committedLanguage = i18n.language;
+const editor = characterEditor({
+    dom:DOM, state, t:i18n.t, profiles:modelProfileList, maps:collectEmotionMaps,
+    renderMaps:renderEmotionMapEditor, renderOptions:renderLive2DActionOptions,
+    selected:selectedCharacter, guard:dirtyGuard, request:requestJson,
+    create() {
+        state.isCreating = true;
+        state.selectedName = "";
+        render();
+    },
+});
+
+const workspace = initCharacterWorkspace({
+    editor, selected: selectedCharacter, state, t: i18n.t, request: requestJson, guard: dirtyGuard,
+});
 
 DOM.form.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -93,9 +124,9 @@ DOM.defaultChannelIntegration.addEventListener("change", () => {
     syncChannelTypeFromIntegration();
 });
 
-void load();
+void load(new URLSearchParams(location.search).get("character"));
 
-async function load() {
+async function load(preferredName = "") {
     setBusy(true);
     setStatusKey("characters.loading");
     try {
@@ -118,7 +149,7 @@ async function load() {
         state.isCreating = false;
         const characters = characterList();
         if (!state.selectedName && characters.length > 0) {
-            state.selectedName = characters[0].name;
+            state.selectedName = characters.find(item => item.name === preferredName)?.name || characters[0].name;
         }
         render();
         setStatusKey("characters.ready");
@@ -135,6 +166,7 @@ function render() {
     renderModelProfileOptions();
     renderSelectedCharacter();
 }
+
 
 function renderCharacterList() {
     DOM.list.replaceChildren();
@@ -227,6 +259,8 @@ function renderSelectedCharacter() {
     renderLive2DActionOptions(character);
     renderEmotionMapEditor(character);
     renderEffectiveSummary(character);
+    editor.reset();
+    workspace.reset();
 }
 
 function renderEffectiveSummary(character) {
@@ -324,6 +358,7 @@ async function saveSelectedCharacter() {
                 }),
             });
             state.selectedName = updated.name || selected.name;
+            editor.remember(state.selectedName, selected.name);
         }
         await load();
         dirtyGuard.clear();
@@ -391,6 +426,7 @@ async function importCharacterPackage() {
             method: "POST",
             body: JSON.stringify(packagePayload),
         });
+        editor.forget(imported.name);
         state.selectedName = imported.name;
         state.isCreating = false;
         DOM.packageImportName.value = "";
@@ -543,6 +579,7 @@ function appendEmotionMapRow(item = {}) {
     remove.addEventListener("click", () => {
         dirtyGuard.markDirty();
         row.remove();
+        editor.preview();
         if (!DOM.emotionMap.querySelector("[data-emotion-map-row]")) {
             renderEmotionMapEditor({ emotion_maps: [] });
         }
@@ -627,6 +664,7 @@ async function deleteSelectedCharacter() {
         await requestJson(`/api/character-profiles/${encodeURIComponent(character.name)}`, {
             method: "DELETE",
         });
+        editor.forget(character.name);
         state.selectedName = "";
         await load();
         dirtyGuard.clear();
@@ -720,6 +758,7 @@ function profileSummary(character) {
 
 function setBusy(value) {
     state.busy = Boolean(value);
+    DOM.form.setAttribute("aria-busy", String(state.busy));
     if (dirtyGuard.isDirty()) {
         updateCharacterControlState();
         return;
@@ -749,22 +788,6 @@ function updateCharacterControlState() {
     DOM.packageJson.disabled = state.busy;
     DOM.packageImportName.disabled = state.busy;
     DOM.packageOverwrite.disabled = state.busy;
-}
-
-function setStatusKey(key, params = {}) {
-    state.statusKey = key;
-    state.statusParams = params;
-    state.statusRaw = "";
-    refreshStatus();
-}
-
-function setRawStatus(message) {
-    state.statusRaw = String(message || "");
-    refreshStatus();
-}
-
-function refreshStatus() {
-    DOM.status.textContent = state.statusRaw || i18n.t(state.statusKey, state.statusParams);
 }
 
 function restoreLanguage(language) {

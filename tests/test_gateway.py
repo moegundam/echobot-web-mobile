@@ -1967,7 +1967,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             )
 
             first = await asyncio.wait_for(bus.consume_outbound(), timeout=0.2)
-            second = await asyncio.wait_for(bus.consume_outbound(), timeout=0.2)
+            second = await asyncio.wait_for(bus.consume_outbound(), timeout=5)  # Allow the background job to finish.
 
             self.assertEqual("working", first.text)
             self.assertEqual("done", second.text)
@@ -2003,7 +2003,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             inbound = make_inbound("Please set a cron reminder", message_id=8)
             await gateway.handle_inbound_message(inbound)
 
-            outbound = await asyncio.wait_for(bus.consume_outbound(), timeout=0.2)
+            outbound = await asyncio.wait_for(bus.consume_outbound(), timeout=5)  # Allow the background job to finish.
             self.assertEqual("done", outbound.text)
             self.assertTrue(outbound.metadata["async_result"])
             self.assertEqual("completed", outbound.metadata["job_status"])

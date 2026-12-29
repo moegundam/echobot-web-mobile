@@ -1107,3 +1107,11 @@ def test_untrusted_summary_uses_json_envelope_without_closable_delimiter() -> No
 
     assert payload == {"untrusted_summary": summary}
     assert "<untrusted_memory_summary>" not in message
+
+
+def test_untrusted_summary_sent_to_model_has_a_bounded_payload() -> None:
+    message = ScopedMemorySupport.build_summary_message("x" * 5000)
+    payload = json.loads(message.rsplit("\n", 1)[-1])
+
+    assert len(payload["untrusted_summary"]) == 4096
+    assert payload["untrusted_summary"].endswith("…")

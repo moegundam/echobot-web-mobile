@@ -1,0 +1,42 @@
+#review-center { display: grid; gap: 12px; margin: 16px 0; }
+.review-center-item { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--shell-line); border-radius: 10px; background: var(--shell-surface); overflow-wrap: anywhere; }
+.review-center-item pre { margin: 8px 0 0; white-space: pre-wrap; font: inherit; }
+.review-center-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.review-center-actions button { min-height: 44px; }
+.review-center-status.is-error { color: var(--shell-danger); }
+#review-center[hidden] {display: none;}
+#review-center header {display: flex; flex-wrap: wrap; align-items: center; gap: 10px;}
+#review-center h2 {margin: 0 auto 0 0; font-size: 1.2rem;}
+#review-center [role=status]:empty {display: none;}
+#review-center a {color: var(--shell-accent-strong);}
+#review-center :is(summary,a,button) {min-height: 44px; padding: 10px; cursor: pointer;}
+.review-center-actions button:last-child {
+    background: var(--shell-surface);
+    color: var(--shell-danger);
+    border: 1px solid var(--shell-danger);
+}
+#review-center nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 4px;
+    background: var(--shell-surface);
+    border: 1px solid var(--shell-line);
+    border-radius: 12px;
+}
+#review-center nav a {
+    flex: 1 0 auto;
+    display: grid;
+    place-items: center;
+    font-size: .9rem;
+    text-decoration: none;
+    padding-inline: 6px;
+    border-radius: 8px;
+}
+#review-center nav a[aria-current] {
+    color: #fff;
+    background: var(--shell-accent);
+    font-weight: 650;
+}
+#review-center [role=status] { margin: 0; color: var(--shell-muted); }
+#review-center :is(a, summary, button):focus-visible { outline: 3px solid var(--shell-blue); }

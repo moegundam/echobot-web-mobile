@@ -1,0 +1,73 @@
+#sessions-create-form[hidden] { display:none; }
+#sessions-new { padding:0 12px; }
+@media (max-width: 600px) {
+    .sessions-root { padding: 10px; gap: 10px; }
+    .sessions-root .guide-nav { display: none; }
+    .sessions-root .admin-header { padding: 12px; }
+    .sessions-root .admin-header h1 { font-size: 1.15rem; }
+    .sessions-root .admin-header p { display: none; }
+    .session-admin-panel { padding: 12px; }
+    .session-admin-header { gap: 8px; }
+    .session-admin-header .session-admin-actions { gap: 6px; }
+    .session-admin-header :is(#sessions-new, #sessions-refresh) { padding-inline: 8px; }
+    .session-admin-header h2 { font-size: 1rem; }
+    .session-admin-header p { margin: 2px 0; }
+    .session-admin-actions a, .session-admin-actions button, .session-browser button { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+    .session-browser { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+    .session-browser > label:first-child { grid-column: 1 / -1; }
+    .session-browser .session-admin-actions { display: flex; gap: 6px; }
+    .session-browser output { grid-column: 1 / -1; }
+    .session-admin-list { min-height: 0; overflow: visible; }
+    .session-admin-card { padding: 12px; gap: 8px; }
+    .session-admin-card-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .session-admin-card-actions :is(a, button) { min-height: 44px; }
+    #sessions-search, #sessions-filter { min-height: 44px; }
+}
+
+@media (max-width: 600px), (max-width: 1100px) and (max-height: 520px) {
+    #messenger-root .setup-progress {
+        grid-column: 1 / -1;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto auto;
+        gap: 0 6px;
+        padding: 6px 8px;
+    }
+    #messenger-root .setup-progress-step { grid-column: 1; }
+    #messenger-root :is(.setup-progress-next, .setup-progress-skip) {
+        grid-row: 1 / 3;
+        min-height: 44px;
+        padding-inline: 8px;
+    }
+    #messenger-root .setup-progress-next { grid-column: 2; }
+    #messenger-root .setup-progress-skip { grid-column: 3; }
+    .messenger-root { height: 100dvh; min-height: 0; grid-template-rows: auto auto auto minmax(0, 1fr) auto; padding: 6px 8px max(6px, env(safe-area-inset-bottom)); gap: 6px; overflow: hidden; }
+    .messenger-header { max-height: 35dvh; overflow: auto; }
+    #messenger-runtime-context { max-height: 34px; overflow: auto; }
+    .messenger-messages { grid-row: 4; min-height: 0; height: auto; overflow-y: auto; }
+    .messenger-composer { grid-row: 5; position: static; min-height: 0; padding: 6px; background: var(--shell-bg); }
+    .messenger-composer textarea { min-height: 44px; height: 48px; }
+    .messenger-header .session-control select, #messenger-tools, #messenger-options { min-height: 44px; }
+    #messenger-root { grid-template-rows: auto auto auto minmax(0, 1fr) auto; gap: 4px; }
+    #messenger-form {
+        grid-template-columns: 44px minmax(0, 1fr) auto;
+        align-items: center;
+        max-height: max(88px, 50dvh);
+        overflow: auto;
+        gap: 4px 6px;
+    }
+    #messenger-input-tools, #messenger-attachments { grid-column: 1/-1; }
+    #messenger-tools { grid-column: 1; grid-row: 3; width: 44px; font-size: 0; }
+    #messenger-tools::before { content: "+"; font-size: 1.45rem; }
+    #messenger-tools[aria-expanded="true"]::before { content: "−"; }
+    #messenger-input { grid-column: 2; grid-row: 3; min-width: 0; }
+    #messenger-form .messenger-submit-row { grid-column: 3; grid-row: 3; }
+    #messenger-form .messenger-submit-row button { min-width: 56px; }
+    #messenger-root .messenger-header { padding: 6px 8px; }
+}
+
+/* In landscape the title, session selector and menu share the first row. */
+@media (min-width: 601px) and (max-width: 1100px) and (max-height: 520px) {
+    .messenger-header { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto; }
+    .messenger-header .session-control { grid-area: 1 / 2; min-width: 0; }
+    #messenger-options { grid-area: 1 / 3; }
+}

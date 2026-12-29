@@ -1,3 +1,5 @@
+import { initWorkspace } from "./modules/admin-workspace.js";
+
 const DESKTOP_NAVIGATION_QUERY = "(min-width: 768px)";
 const ADMIN_PAGE_LABELS = {
     "/admin/sessions": ["admin.sessions", "Sessions"],
@@ -16,6 +18,7 @@ export function initAdminNavigation() {
     if (!normalizedPath(window.location.pathname).startsWith("/admin")) {
         return;
     }
+    initWorkspace(ADMIN_PAGE_LABELS);
     document.querySelectorAll(".guide-nav").forEach((nav) => {
         if (nav.closest(".admin-nav-disclosure")) {
             return;

@@ -37,6 +37,11 @@ class SessionApplicationService:
     async def list_sessions(self):
         return await self._runtime.session_service.list_sessions()
 
+    async def session_page(self, *, query: str, mode: str, page: int, page_size: int):
+        return await self._runtime.session_service.session_page(
+            query=query, mode=mode, page=page, page_size=page_size,
+        )
+
     async def current_session(self):
         return await self._runtime.session_service.load_current_session()
 

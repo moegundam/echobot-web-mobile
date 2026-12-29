@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from echobot.app.console_template import assemble_console
+from locale_sources import locale_sources
+
 
 WEB_ROOT = Path(__file__).resolve().parents[1] / "echobot" / "app" / "web"
 
@@ -87,7 +90,7 @@ def test_console_drawers_share_escape_focus_trap_and_focus_restore() -> None:
 
 
 def test_console_announces_only_completed_assistant_replies() -> None:
-    html = read_web_file("index.html")
+    html = assemble_console(WEB_ROOT)
     dom_js = read_web_file("core/dom.js")
     messages_js = read_web_file("modules/messages.js")
     job_runner_js = read_web_file("features/chat/job-runner.js")
@@ -134,14 +137,7 @@ def test_model_connection_status_and_i18n_contract_are_explicit() -> None:
     app_js = read_web_file("app.js")
     models_html = read_web_file("models.html")
     models_js = read_web_file("models-app.js")
-    catalogs = "\n".join(
-        read_web_file(path)
-        for path in (
-            "i18n/catalog-en.js",
-            "i18n/catalog-zh-Hant.js",
-            "i18n/catalog-zh-Hans.js",
-        )
-    )
+    catalogs = "\n".join(locale_sources())
 
     assert 'id="model-profile-smoke"' in models_html
     assert '"/smoke"' in models_js

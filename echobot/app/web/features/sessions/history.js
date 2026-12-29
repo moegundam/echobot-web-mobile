@@ -23,7 +23,7 @@ export function renderSessionHistory(history, deps) {
         clearMessages,
         t = (key) => key,
     } = deps;
-    clearMessages();
+    if (!deps.append) clearMessages();
 
     const messageHistory = normalizeHistory(history);
     if (messageHistory.length === 0) {
@@ -39,7 +39,7 @@ export function renderSessionHistory(history, deps) {
             renderedMessage.kind,
             message.content,
             renderedMessage.label,
-            renderedMessage.options,
+            { ...renderedMessage.options, preserveScroll: deps.preserveScroll },
         );
     });
 }

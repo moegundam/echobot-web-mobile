@@ -23,6 +23,7 @@ export function createMessengerSessionController({
     stopRecording,
     onSessionsChanged,
     onRuntimeContextChanged,
+    onSessionSelected,
 }) {
     let sessions = [];
     let stageTargets = [];
@@ -174,6 +175,7 @@ export function createMessengerSessionController({
             initShellSessionLinks();
             void loadMessengerRuntimeContext(nextSessionName);
         }
+        onSessionSelected?.(nextSessionName);
         return nextSessionName;
     }
 

@@ -1,0 +1,195 @@
+        <section
+            id="console-stage-workspace"
+            class="stage-panel"
+            data-console-workspace-region="stage"
+        >
+            <div class="stage-header">
+                <div class="stage-header-meta">
+                    <p class="eyebrow" data-i18n-key="console.eyebrow">EchoBot Web Console</p>
+                    <span id="connection-badge" class="status-badge status-idle" data-i18n-key="console.status.initializing">initializing</span>
+                    <span id="access-role-badge" class="status-badge" hidden>Operator</span>
+                    <span id="session-label" class="muted-text" data-i18n-key="console.sessionDefault">session: default</span>
+                    <span id="model-profile-badge" class="model-profile-badge" hidden>
+                        <label id="model-profile-search-label" class="model-profile-search-label" hidden>
+                            <span class="sr-only" data-i18n-key="console.modelProfileSearch">Search models</span>
+                            <input
+                                id="model-profile-search"
+                                class="model-profile-search"
+                                type="search"
+                                autocomplete="off"
+                                aria-controls="model-profile-select"
+                                data-i18n-placeholder-key="console.modelProfileSearch"
+                                placeholder="Search models"
+                            >
+                        </label>
+                        <label class="model-profile-select-label">
+                            <span data-i18n-key="console.modelProfile">Model</span>
+                            <select id="model-profile-select" class="model-profile-select" autocomplete="off"></select>
+                        </label>
+                        <a id="model-profile-link" class="model-profile-manage-link" href="/admin/models" data-admin-only hidden data-i18n-key="console.modelProfileManage">Manage</a>
+                    </span>
+                </div>
+                <div class="stage-actions">
+                    <nav class="console-quick-nav" aria-label="Console quick navigation" data-i18n-aria-label-key="console.quickNavAria">
+                        <a id="console-nav-stage-link" class="console-nav-button" href="/stage?session_name=default" data-session-link data-i18n-key="console.openStage">Stage</a>
+                        <a id="console-nav-messenger-link" class="console-nav-button" href="/messenger?session_name=default" data-session-link data-i18n-key="console.openMessenger">Messenger</a>
+                        <a class="console-nav-button" href="/admin" data-admin-only hidden data-i18n-key="console.openAdmin">Admin</a>
+                    </nav>
+                    <div class="console-language-switcher" data-language-switcher></div>
+                    <div class="console-display-mode-switcher" data-display-mode-switcher></div>
+                    <div class="console-command-group" aria-label="Stage commands" data-i18n-aria-label-key="console.stageCommands">
+                        <button
+                            id="live2d-drawer-toggle"
+                            class="ghost-button ghost-button-compact console-command-button"
+                            type="button"
+                            aria-expanded="false"
+                            aria-controls="live2d-drawer"
+                            data-i18n-title-key="console.live2dOptions"
+                            data-i18n-aria-label-key="console.live2dOptions"
+                        >
+                            <span class="console-command-icon" aria-hidden="true">L2D</span>
+                            <span class="console-command-label" data-i18n-key="console.live2dOptions">Live2D options</span>
+                        </button>
+                        <button
+                            id="reset-view-button"
+                            class="ghost-button console-command-button"
+                            type="button"
+                            data-i18n-title-key="console.resetModel"
+                            data-i18n-aria-label-key="console.resetModel"
+                        >
+                            <span class="console-command-icon" aria-hidden="true">&#8634;</span>
+                            <span class="console-command-label" data-i18n-key="console.resetModel">Reset model</span>
+                        </button>
+                        <button
+                            id="stop-audio-button"
+                            class="ghost-button console-command-button"
+                            type="button"
+                            data-i18n-title-key="console.stopAudio"
+                            data-i18n-aria-label-key="console.stopAudio"
+                        >
+                            <span class="console-command-icon" aria-hidden="true">&#9632;</span>
+                            <span class="console-command-label" data-i18n-key="console.stopAudio">Stop voice</span>
+                        </button>
+                        <button
+                            id="stop-agent-button"
+                            class="ghost-button console-command-button stop-agent-button"
+                            type="button"
+                            disabled
+                            data-i18n-title-key="console.stopTask"
+                            data-i18n-aria-label-key="console.stopTask"
+                        >
+                            <span class="console-command-icon" aria-hidden="true">&#10005;</span>
+                            <span class="console-command-label" data-i18n-key="console.stopTask">Stop task</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+            <div id="live2d-stage" class="live2d-stage">
+                <div id="stage-background-image" class="stage-background-image" hidden></div>
+                <canvas id="live2d-canvas"></canvas>
+                <div id="stage-light-back" class="stage-light stage-light-back"></div>
+                <div id="stage-light-rim" class="stage-light stage-light-rim"></div>
+                <div id="stage-gradient" class="stage-gradient"></div>
+                <div id="stage-vignette" class="stage-vignette"></div>
+                <div id="stage-grain" class="stage-grain"></div>
+                <div class="stage-hint">
+                    <span data-i18n-key="console.stageHintDrag">Drag model to move</span>
+                    <span data-i18n-key="console.stageHintZoom">Mouse wheel to zoom</span>
+                </div>
+                <div id="stage-message" class="stage-message" data-i18n-key="console.live2dLoading">Loading Live2D model...</div>
+                <button
+                    id="live2d-drawer-backdrop"
+                    class="live2d-drawer-backdrop"
+                    type="button"
+                    hidden
+                    aria-label="Close Live2D options"
+                    data-i18n-aria-label-key="console.closeLive2dOptions"
+                ></button>
+                <section id="live2d-drawer" class="live2d-drawer" aria-hidden="true">
+                    <div class="live2d-drawer-header">
+                        <div class="live2d-drawer-header-main">
+                            <p class="section-title" data-i18n-key="console.live2dOptions">Live2D Options</p>
+                            <span id="live2d-drawer-summary" class="muted-text" data-i18n-key="console.live2dDrawerSummary">
+                                Expressions, motions, and hotkeys
+                            </span>
+                        </div>
+                        <button
+                            id="live2d-drawer-close"
+                            class="ghost-button ghost-button-compact"
+                            type="button"
+                        >
+                            <span data-i18n-key="console.hide">Hide</span>
+                        </button>
+                    </div>
+                    <div class="live2d-drawer-tabs" role="tablist" aria-label="Live2D Options" data-i18n-aria-label-key="console.live2dOptions">
+                        <button
+                            id="live2d-tab-expression"
+                            class="live2d-drawer-tab is-active"
+                            type="button"
+                            role="tab"
+                            aria-selected="true"
+                            aria-controls="live2d-expression-panel"
+                            data-live2d-drawer-tab="expression"
+                        >
+                            <span data-i18n-key="console.expression">Expression</span>
+                        </button>
+                        <button
+                            id="live2d-tab-motion"
+                            class="live2d-drawer-tab"
+                            type="button"
+                            role="tab"
+                            aria-selected="false"
+                            aria-controls="live2d-motion-panel"
+                            data-live2d-drawer-tab="motion"
+                        >
+                            <span data-i18n-key="console.motion">Motion</span>
+                        </button>
+                        <button
+                            id="live2d-tab-hotkey"
+                            class="live2d-drawer-tab"
+                            type="button"
+                            role="tab"
+                            aria-selected="false"
+                            aria-controls="live2d-hotkey-panel"
+                            data-live2d-drawer-tab="hotkey"
+                        >
+                            <span data-i18n-key="console.hotkey">Hotkey</span>
+                        </button>
+                    </div>
+                    <div class="live2d-drawer-body">
+                        <section
+                            id="live2d-expression-panel"
+                            class="live2d-drawer-panel"
+                            role="tabpanel"
+                            aria-labelledby="live2d-tab-expression"
+                        >
+                            <div id="live2d-expression-list" class="live2d-control-list"></div>
+                        </section>
+                        <section
+                            id="live2d-motion-panel"
+                            class="live2d-drawer-panel"
+                            role="tabpanel"
+                            aria-labelledby="live2d-tab-motion"
+                            hidden
+                        >
+                            <div id="live2d-motion-list" class="live2d-control-list"></div>
+                        </section>
+                        <section
+                            id="live2d-hotkey-panel"
+                            class="live2d-drawer-panel"
+                            role="tabpanel"
+                            aria-labelledby="live2d-tab-hotkey"
+                            hidden
+                        >
+                            <div class="toggle-row">
+                                <label class="toggle-item">
+                                    <input id="live2d-hotkeys-checkbox" type="checkbox">
+                                    <span data-i18n-key="console.enableModelHotkeys">Enable model hotkeys</span>
+                                </label>
+                            </div>
+                            <div id="live2d-hotkey-list" class="live2d-control-list"></div>
+                        </section>
+                    </div>
+                </section>
+            </div>
+        </section>

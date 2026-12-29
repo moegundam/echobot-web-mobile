@@ -1,0 +1,130 @@
+{
+  "workflow": {
+    "rules": [
+      {
+        "if": "$CI_PIPELINE_SOURCE == \"merge_request_event\""
+      },
+      {
+        "if": "$CI_PIPELINE_SOURCE == \"push\" && $CI_COMMIT_BRANCH =~ /^(migration|feature)\\// && $CI_OPEN_MERGE_REQUESTS",
+        "when": "never"
+      },
+      {
+        "if": "$CI_PIPELINE_SOURCE == \"push\" && $CI_COMMIT_BRANCH =~ /^(migration|feature)\\//"
+      },
+      {
+        "if": "$CI_PIPELINE_SOURCE == \"push\" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_COMMIT_REF_PROTECTED == \"true\""
+      },
+      {
+        "when": "never"
+      }
+    ]
+  },
+  "stages": [
+    "lint",
+    "test",
+    "build"
+  ],
+  "default": {
+    "image": "mcr.microsoft.com/playwright/python:v1.59.0-noble@sha256:d8d9811a0e7cfac967f0c2f55d12b739087ae4b0808577b794c2a29ed5124938",
+    "interruptible": true,
+    "retry": 0
+  },
+  "variables": {
+    "PYTHONDONTWRITEBYTECODE": "1",
+    "ECHOBOT_ASR_SHERPA_AUTO_DOWNLOAD": "false",
+    "ECHOBOT_VAD_SILERO_AUTO_DOWNLOAD": "false",
+    "ECHOBOT_TTS_KOKORO_AUTO_DOWNLOAD": "false",
+    "PIP_DISABLE_PIP_VERSION_CHECK": "1",
+    "PIP_NO_INPUT": "1",
+    "PLAYWRIGHT_BROWSERS_PATH": "/ms-playwright"
+  },
+  "python-lint": {
+    "stage": "lint",
+    "timeout": "5m",
+    "script": [
+      "python .ci/m4-checks.py lint",
+      "python scripts/check_public_safety.py"
+    ]
+  },
+  "javascript-lint": {
+    "stage": "lint",
+    "image": "node:24-bookworm@sha256:64af3819f9275802414d7cdc38c27e9d82bd564dec4d4da87d008255d36c63b4",
+    "timeout": "5m",
+    "script": [
+      "git ls-files -z -- \"*.js\" \"*.mjs\" \":(exclude)**/vendor/**\" \":(exclude)**/*.min.js\" > /tmp/echobot-js-files && test -s /tmp/echobot-js-files && xargs -0 -r -n 1 node --check < /tmp/echobot-js-files",
+      "npm ci --prefix .ci --ignore-scripts --no-audit --no-fund",
+      "npm audit --prefix .ci --package-lock-only --ignore-scripts --audit-level=high",
+      "node .ci/web-bundle.mjs"
+    ],
+    "artifacts": {
+      "expire_in": "1 day",
+      "paths": ["echobot/app/web/dist/", "ci-output/locale-map.json"]
+    }
+  },
+  "unit-tests": {
+    "stage": "test",
+    "variables": {"GIT_DEPTH": "0"},
+    "timeout": "15m",
+    "resource_group": "heavy-${CI_PROJECT_ID}",
+    "script": [
+      "python -m venv --without-pip /tmp/wp26-venv",
+      "python -m pip install --no-compile --no-deps --only-binary=:all: --require-hashes --target /tmp/wp26-tools -r .ci/uv-requirements.txt",
+      "/tmp/wp26-tools/bin/uv pip install --no-cache --no-config --compile-bytecode --python /tmp/wp26-venv/bin/python --only-binary=:all: --require-hashes -r requirements-dev.txt",
+      "if ! command -v cc >/dev/null || ! test -f \"$(python -c 'import sysconfig; print(sysconfig.get_path(\"include\"))')/Python.h\"; then sed -e 's|http://|https://|g' -e 's/^Components:.*/Components: main/' /etc/apt/sources.list.d/ubuntu.sources > /tmp/wp26-ubuntu.sources && apt_get() { apt-get -o Dir::Etc::sourcelist=/tmp/wp26-ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=2 \"$@\"; } && apt_get update --error-on=any && DEBIAN_FRONTEND=noninteractive apt_get install -y --no-install-recommends gcc libc6-dev python3-dev; fi",
+      "/tmp/wp26-venv/bin/python .ci/pillow_backport.py apply",
+      "/tmp/wp26-venv/bin/python .ci/pillow_backport.py verify",
+      "python -m pip --python /tmp/wp26-venv/bin/python check",
+      "/tmp/wp26-venv/bin/python scripts/validate_vulnerability_exceptions.py",
+      "/tmp/wp26-venv/bin/python .ci/audit-runtime.py ci-output/dependency-audit.json",
+      "/tmp/wp26-venv/bin/python -c \"from pathlib import Path; import playwright, sys; (Path(sys.prefix) / 'bin/node').symlink_to(Path(playwright.__file__).parent / 'driver/node')\"",
+      "/tmp/wp26-venv/bin/node --version",
+      "mkdir -p /tmp/wp26-home /tmp/wp26-tmp && env -i PATH=\"/tmp/wp26-venv/bin:/usr/local/bin:/usr/bin:/bin\" HOME=/tmp/wp26-home TMPDIR=/tmp/wp26-tmp LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 ECHOBOT_ASR_SHERPA_AUTO_DOWNLOAD=false ECHOBOT_VAD_SILERO_AUTO_DOWNLOAD=false ECHOBOT_TTS_KOKORO_AUTO_DOWNLOAD=false GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=\"$CI_PROJECT_DIR\" ECHOBOT_REQUIRE_WEB_BUNDLE=1 ECHOBOT_FLOW_SCREENSHOTS=ci-output/flows PLAYWRIGHT_BROWSERS_PATH=\"$PLAYWRIGHT_BROWSERS_PATH\" /bin/sh .ci/run-tests.sh"
+    ],
+    "artifacts": {
+      "when": "always",
+      "expire_in": "never",
+      "reports": {
+        "junit": [
+          "ci-output/junit.xml",
+          "ci-output/browser.xml"
+        ]
+      },
+      "paths": [
+        "ci-output/dependency-audit.json",
+        "ci-output/junit.xml",
+        "ci-output/browser.xml",
+        "ci-output/flows/"
+      ]
+    }
+  },
+  "runtime-verification": {
+    "stage": "test",
+    "needs": ["python-lint"],
+    "timeout": "5m",
+    "script": ["python .ci/runtime-checks.py ci-output/runtime-inputs.json"],
+    "artifacts": {
+      "when": "on_success",
+      "expire_in": "never",
+      "paths": ["ci-output/runtime-inputs.json"]
+    }
+  },
+  "source-build": {
+    "stage": "build",
+    "timeout": "5m",
+    "needs": [
+      "unit-tests",
+      "runtime-verification"
+    ],
+    "script": [
+      "python .ci/m4-checks.py build --output ci-output/source",
+      "python .ci/m4-checks.py verify --output ci-output/source"
+    ],
+    "artifacts": {
+      "when": "on_success",
+      "expire_in": "never",
+      "paths": [
+        "ci-output/source/"
+      ]
+    }
+  }
+}

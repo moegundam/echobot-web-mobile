@@ -1,3 +1,4 @@
+import { mouthRms } from "./frame-updates.js";
 import { synthesizeStageTts } from "./api.js";
 
 
@@ -19,11 +20,13 @@ export function createStageSpeechController({
     let lipSyncFrameId = 0;
     let currentMouthValue = 0;
     let playbackToken = 0;
+    let pendingSynthesis = null;
 
     function updateAudioButtonText() {
         if (!audioButton) {
             return;
         }
+        audioButton.setAttribute("aria-pressed", String(audioUnlocked));
         audioButton.textContent = i18n.t(
             audioUnlocked ? "stage.audio.enabled" : "stage.audio.enable",
         );
@@ -31,28 +34,34 @@ export function createStageSpeechController({
 
     function bind() {
         audioButton?.addEventListener("click", async () => {
-            audioUnlocked = true;
-            audioButton.disabled = true;
+            audioUnlocked = !audioUnlocked;
             updateAudioButtonText();
-            await ensureAudioContextReady();
-            onStatus("stage.status.audioReady");
-            await stopCurrentAudio();
+            if (!audioUnlocked) {
+                await cancelPlayback();
+                onStatus("stage.status.live");
+                return;
+            }
+            await canUseAudioContext();
+            if (audioUnlocked) onStatus("stage.status.audioReady");
         });
     }
 
     async function playTts(text) {
         const spokenText = String(text || "").trim();
-        if (!spokenText) {
+        if (!spokenText || !audioUnlocked) {
             return;
         }
         const currentPlaybackToken = ++playbackToken;
         const playbackSessionName = getSessionName();
+        pendingSynthesis?.abort();
+        const synthesis = new AbortController();
+        pendingSynthesis = synthesis;
 
         try {
             onStatus("stage.status.tts");
             const audioBlob = await synthesizeStageTts(
                 stageTtsRequestBody(spokenText),
-                { sessionName: playbackSessionName },
+                { sessionName: playbackSessionName, signal: synthesis.signal },
             );
             if (
                 currentPlaybackToken !== playbackToken
@@ -61,10 +70,10 @@ export function createStageSpeechController({
                 return;
             }
             await stopCurrentAudio();
-            if (!audioUnlocked) {
-                onStatus("stage.status.tapAudio");
-            }
-            if (await canUseAudioContext()) {
+            const useContext = await canUseAudioContext();
+            if (!audioUnlocked || currentPlaybackToken !== playbackToken
+                || playbackSessionName !== getSessionName()) return;
+            if (useContext) {
                 await playBlobWithAudioContext(audioBlob, currentPlaybackToken, playbackSessionName);
             } else {
                 await playBlobWithHtmlAudio(audioBlob, currentPlaybackToken, playbackSessionName);
@@ -78,6 +87,7 @@ export function createStageSpeechController({
             audioUnlocked = true;
             updateAudioButtonText();
         } catch (error) {
+            if (synthesis.signal.aborted) return;
             console.warn("TTS playback failed", error);
             if (
                 currentPlaybackToken !== playbackToken
@@ -86,10 +96,8 @@ export function createStageSpeechController({
                 return;
             }
             onStatus(audioUnlocked ? "stage.status.ttsFailed" : "stage.status.tapAudio");
-            if (audioButton && !audioUnlocked) {
-                audioButton.disabled = false;
-                updateAudioButtonText();
-            }
+        } finally {
+            if (pendingSynthesis === synthesis) pendingSynthesis = null;
         }
     }
 
@@ -153,6 +161,7 @@ export function createStageSpeechController({
 
     async function cancelPlayback() {
         playbackToken += 1;
+        pendingSynthesis?.abort();
         await stopCurrentAudio();
     }
 
@@ -254,13 +263,7 @@ export function createStageSpeechController({
             }
 
             audioAnalyser.getByteTimeDomainData(volumeBuffer);
-            let total = 0;
-            for (let index = 0; index < volumeBuffer.length; index += 1) {
-                const sample = (volumeBuffer[index] - 128) / 128;
-                total += sample * sample;
-            }
-
-            const rms = Math.sqrt(total / volumeBuffer.length);
+            const rms = mouthRms(volumeBuffer);
             const scaledValue = clamp((rms - 0.02) * 5.4, 0, 1);
             currentMouthValue = smoothValue(currentMouthValue, scaledValue, 0.38);
             live2d.applyMouthValue(currentMouthValue);

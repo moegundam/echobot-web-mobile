@@ -1,9 +1,13 @@
 import { DOM } from "../../core/dom.js";
 import { chatState, sessionState } from "../../core/store.js";
 import { normalizeRouteMode } from "./route-mode.js";
+import { optimizationEnabled } from "../../modules/optimizations.js";
+
+const SESSION_BATCH = 50;
 
 export function createSessionSidebarController(deps) {
     const { formatTimestamp } = deps;
+    let visibleCount = SESSION_BATCH;
     const t = typeof deps.t === "function" ? deps.t : (key, params = {}) => {
         return String(key).replace(/\{([A-Za-z0-9_]+)\}/g, (_match, name) => {
             return Object.prototype.hasOwnProperty.call(params, name) ? String(params[name]) : "";
@@ -75,6 +79,10 @@ export function createSessionSidebarController(deps) {
             return;
         }
 
+        DOM.sessionList.setAttribute("aria-busy", String(Boolean(sessionState.sessionLoading)));
+        // Preserve the keyboard target across background sync and locale updates.
+        const focused = DOM.sessionList.contains(document.activeElement) ? document.activeElement : null;
+        const focusedName = focused?.dataset.sessionName;
         DOM.sessionList.innerHTML = "";
         if (!sessionSummaries || sessionSummaries.length === 0) {
             const empty = document.createElement("p");
@@ -84,9 +92,44 @@ export function createSessionSidebarController(deps) {
             return;
         }
 
-        sessionSummaries.forEach((sessionSummary) => {
-            DOM.sessionList.appendChild(buildSessionCard(sessionSummary));
-        });
+        const paged = optimizationEnabled("sessionList");
+        const total = sessionSummaries.length;
+        // Keep a selected older conversation accessible without building thousands of cards.
+        const selected = sessionSummaries.findIndex(row => row.name === sessionState.currentSessionName);
+        const pin = paged && selected >= SESSION_BATCH;
+        function appendBatch(start, end) {
+            const fragment = document.createDocumentFragment();
+            for (let index = start; index < end; index++) {
+                let row = index;
+                if (pin && index <= selected) row = index === 0 ? selected : index - 1;
+                fragment.append(buildSessionCard(sessionSummaries[row]));
+            }
+            const first = fragment.querySelector("button:enabled");
+            DOM.sessionList.append(fragment);
+            if (end < total) {
+                const more = document.createElement("button");
+                more.id = "session-list-more";
+                more.type = "button";
+                more.className = "ghost-button";
+                more.disabled = sessionState.sessionLoading || chatState.chatBusy;
+                more.textContent = t("console.moreSessions", {count: Math.min(SESSION_BATCH, total - end)});
+                more.addEventListener("click", () => {
+                    more.remove();
+                    visibleCount = Math.min(total, end + SESSION_BATCH);
+                    appendBatch(end, visibleCount);
+                });
+                DOM.sessionList.append(more);
+            }
+            if (start > 0) first?.focus();
+        }
+        appendBatch(0, paged ? Math.min(total, visibleCount) : total);
+        if (focused?.id === "session-list-more") {
+            DOM.sessionList.querySelector("#session-list-more:enabled")?.focus({preventScroll: true});
+        } else if (focusedName) {
+            const buttons = DOM.sessionList.querySelectorAll("button[data-session-name]:enabled");
+            Array.from(buttons).find(button => button.dataset.sessionName === focusedName)
+                ?.focus({preventScroll: true});
+        }
     }
 
     function buildSessionCard(sessionSummary) {

@@ -12,7 +12,7 @@ from ...channels import (
     load_channels_config,
     save_channels_config,
 )
-from ...channels.platforms.discord import DISCORD_AVAILABLE
+from ...channels.platforms.discord import load_discord
 from ...channels.platforms.telegram import TELEGRAM_AVAILABLE
 from ...runtime.sessions import normalize_session_name
 from .channel_config import CHANNEL_SECRET_FIELD_NAMES
@@ -120,7 +120,8 @@ class ChannelService:
         if normalized_channel_name == "telegram":
             return _telegram_smoke_result(channel_config)
         if normalized_channel_name == "discord":
-            return _discord_smoke_result(channel_config)
+            sdk = await asyncio.to_thread(load_discord)
+            return _discord_smoke_result(channel_config, native_available=sdk is not None)
         return _generic_smoke_result(normalized_channel_name, channel_config)
 
 
@@ -251,13 +252,13 @@ def _telegram_smoke_result(config: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _discord_smoke_result(config: dict[str, Any]) -> dict[str, Any]:
+def _discord_smoke_result(config: dict[str, Any], *, native_available: bool) -> dict[str, Any]:
     token_ok = _configured(config, "bot_token")
     webhook_ok = _configured(config, "webhook_url")
     secret_ok = _configured(config, "webhook_secret")
     enabled = bool(config.get("enabled"))
     allow_list = _string_list(config.get("allow_from"))
-    native_ok = token_ok and DISCORD_AVAILABLE
+    native_ok = token_ok and native_available
     credential_ok = webhook_ok or native_ok
     checks = [
         _check(
@@ -269,9 +270,9 @@ def _discord_smoke_result(config: dict[str, Any]) -> dict[str, Any]:
         ),
         _check(
             "discord_py",
-            DISCORD_AVAILABLE,
+            native_available,
             "installed for native bot events"
-            if DISCORD_AVAILABLE
+            if native_available
             else "missing discord.py; webhook mode still works if webhook_url is configured",
         ),
         _check(

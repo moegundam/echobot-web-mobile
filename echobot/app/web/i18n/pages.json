@@ -1,0 +1,31 @@
+{
+  "admin": [
+    "management"
+  ],
+  "messenger": [
+    "conversation"
+  ],
+  "stage": [
+    "stage"
+  ],
+  "sessions": [
+    "sessions"
+  ],
+  "characters": [
+    "roles"
+  ],
+  "models": [
+    "models"
+  ],
+  "channels": [
+    "channels"
+  ],
+  "system": [
+    "system"
+  ],
+  "console": [
+    "console-chat",
+    "console-controls",
+    "console-settings"
+  ]
+}

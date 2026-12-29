@@ -2,7 +2,13 @@ from __future__ import annotations
 
 import asyncio
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
+
+from ...providers.local_models import QueueBusy
+from ..services.local_model_catalog import (
+    ProbeDenied, local_catalog, measure_local_model, ollama_capabilities,
+)
 
 from ...models import LLMMessage, message_content_to_text
 from ...providers.openai_compatible import (
@@ -24,6 +30,53 @@ from ..state import get_app_runtime, require_admin_user
 
 
 router = APIRouter(tags=["model-profiles"])
+
+
+class LocalProbe(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    model: str = Field(min_length=1, max_length=200)
+
+
+@router.get("/admin/local-models")
+async def list_local_models(response: Response, _admin: str = Depends(require_admin_user)):
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        return await asyncio.to_thread(local_catalog)
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise HTTPException(503, "Private model catalog unavailable") from exc
+
+
+def _require_probe_json(request: Request):
+    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+        raise HTTPException(415, "Expected JSON")
+
+
+@router.post("/admin/local-models/capabilities", dependencies=[Depends(_require_probe_json)])
+async def local_capabilities(
+    request: LocalProbe, response: Response, _admin: str = Depends(require_admin_user),
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        return await asyncio.to_thread(ollama_capabilities, request.model)
+    except ProbeDenied as exc:
+        raise HTTPException(403, "Metadata not enabled for this model") from exc
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise HTTPException(503, "Private model information unavailable") from exc
+
+
+@router.post("/admin/local-models/probe", dependencies=[Depends(_require_probe_json)])
+async def probe_local_model(
+    request: LocalProbe, response: Response, _admin: str = Depends(require_admin_user),
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        return await measure_local_model(request.model)
+    except ProbeDenied as exc:
+        raise HTTPException(403, "Model not enabled for testing") from exc
+    except QueueBusy as exc:
+        raise HTTPException(429, "Local model queue busy") from exc
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise HTTPException(502, "Private model test failed") from exc
 
 
 @router.get("/model-profiles", response_model=ModelProfilesResponse)
@@ -161,6 +214,7 @@ async def smoke_llm_model(
                 model=model,
                 base_url=base_url,
                 timeout=10.0,
+                allow_local_fallback=False,
             ),
             attachment_store=runtime.context.attachment_store,
         )

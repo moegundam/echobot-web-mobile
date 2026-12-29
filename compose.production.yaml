@@ -38,7 +38,7 @@ services:
       retries: 3
 
   ingress:
-    image: cgr.dev/chainguard/nginx@sha256:28bbae890f8266882e75a83ab6a1472d276d2d014a8eeb63d1d2e6d6093b5ed4
+    image: cgr.dev/chainguard/nginx@sha256:7cf40cf269df4e9368fa683b2d3a428d6fda4c456274100d25887c1d2b57a8d6
     user: "65532:65532"
     depends_on:
       echobot:

@@ -2,9 +2,13 @@
 <html lang="en">
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+    <link rel="manifest" href="/web/assets/echobot.webmanifest">
+    <meta name="theme-color" content="#0f766e">
     <title data-i18n-key="admin.pageTitle">EchoBot</title>
     <link rel="stylesheet" href="/web/assets/styles/shell-pages.css?v=ux-ia-1&uiux=2">
+    <link rel="stylesheet" href="/web/assets/styles/admin-workspace.css?v=p9">
+    <link rel="stylesheet" href="/web/assets/styles/review-center.css?v=p10">
 </head>
 <body class="admin-page" data-page-title-key="admin.pageTitle">
     <main id="admin-root" class="admin-root">
@@ -18,7 +22,92 @@
                 <div class="display-mode-switcher" data-display-mode-switcher></div>
             </div>
         </header>
-        <section class="admin-link-sections" aria-label="Admin links" data-i18n-aria-label-key="admin.linksAria">
+        <div class="work-actions">
+            <search>
+                <input type="search" id="admin-find" autocomplete="off" maxlength="100"
+                       data-i18n-placeholder-key="work.find" data-i18n-aria-label-key="work.find"
+                       aria-controls="admin-matches" aria-expanded="false">
+                <div id="admin-matches" aria-live="polite" hidden></div>
+            </search>
+            <a href="/admin/sessions#new" data-i18n-key="work.new">New session</a>
+        </div>
+        <section id="review-center" aria-live="polite" tabindex="-1" hidden></section>
+        <section id="setup-entry" aria-labelledby="setup-title" aria-live="polite" aria-busy="true">
+            <div class="setup-copy">
+                <p id="setup-caption" hidden></p>
+                <h2 id="setup-title" data-i18n-key="admin.loading">Loading…</h2>
+                <p id="setup-note" hidden></p>
+            </div>
+            <ol id="setup-track" hidden></ol>
+            <div class="setup-actions">
+                <a id="setup-primary" hidden></a>
+                <button type="button" id="setup-skip" data-i18n-key="setup.skip" hidden>Skip guide</button>
+                <button type="button" id="setup-retry" data-i18n-key="setup.again" hidden>Try again</button>
+            </div>
+        </section>
+        <button type="button" id="setup-reopen" data-i18n-key="setup.reopen" hidden>Show setup guide</button>
+        <section class="overview-grid">
+            <div class="overview-recent">
+                <header><h2 data-i18n-key="overview.recent">Recent sessions</h2>
+                <a href="/admin/sessions" data-i18n-key="work.all">All sessions</a></header>
+                <div id="overview-recent" aria-live="polite"></div>
+            </div>
+            <div class="work-counts">
+                <h2 data-i18n-key="overview.review">Pending review</h2>
+                <dl class="overview-values" aria-live="polite" aria-atomic="true">
+                    <div><dt><a href="#review-memory" data-i18n-key="overview.memory">Memory</a></dt><dd id="overview-memory">—</dd></div>
+                    <div><dt><a href="#review-tools" data-i18n-key="overview.tools">Tool requests</a></dt><dd id="overview-tools">—</dd></div>
+                </dl>
+                <button type="button" id="overview-retry" class="admin-health-refresh" hidden>Refresh</button>
+            </div>
+            <div class="work-defaults">
+                <h2 data-i18n-key="overview.defaults">Configured defaults</h2>
+                <dl class="overview-values">
+                    <div><dt><a href="/admin/models" data-i18n-key="models.chat">Chat</a></dt><dd id="overview-model">—</dd></div>
+                    <div><dt><a href="/admin/voice-models" data-i18n-key="models.voice">Voice</a></dt><dd id="overview-voice">—</dd></div>
+                </dl>
+            </div>
+        </section>
+        <details class="home-disclosure">
+          <summary><span data-i18n-key="setup.status">Service status</span> <span id="short-health-state"></span></summary>
+          <section class="admin-health" aria-labelledby="admin-health-heading">
+            <div class="admin-health-header">
+                <div>
+                    <h2 id="admin-health-heading" data-i18n-key="admin.healthSnapshot">Safe Health Summary</h2>
+                    <p>
+                        <time id="admin-health-updated" data-i18n-key="admin.healthNotUpdated">Not updated yet</time>
+                    </p>
+                </div>
+                <button id="admin-health-refresh" class="admin-health-refresh" type="button" data-i18n-key="admin.healthRefresh">Refresh</button>
+            </div>
+            <p id="admin-health-output" data-i18n-key="admin.loading" class="admin-health-feedback" role="status" aria-live="polite">loading...</p>
+            <dl class="admin-health-grid">
+                <div>
+                    <dt data-i18n-key="admin.healthStatus">Service</dt>
+                    <dd id="admin-health-status">-</dd>
+                </div>
+                <div>
+                    <dt data-i18n-key="admin.healthSession">Current session</dt>
+                    <dd id="admin-health-session">-</dd>
+                </div>
+                <div>
+                    <dt data-i18n-key="admin.healthRole">Current character</dt>
+                    <dd id="admin-health-role">-</dd>
+                </div>
+                <div>
+                    <dt data-i18n-key="admin.healthChannels">Channels</dt>
+                    <dd id="admin-health-channels">-</dd>
+                </div>
+                <div>
+                    <dt data-i18n-key="admin.healthJobs">Agent jobs</dt>
+                    <dd id="admin-health-jobs">-</dd>
+                </div>
+            </dl>
+          </section>
+        </details>
+        <details class="home-disclosure">
+          <summary data-i18n-key="setup.advanced">More settings and tools</summary>
+          <section class="admin-link-sections" aria-label="Admin links" data-i18n-aria-label-key="admin.linksAria">
             <section class="admin-link-section" aria-labelledby="admin-workflows-heading">
                 <div class="admin-link-section-header">
                     <h2 id="admin-workflows-heading" data-i18n-key="admin.workflowsHeading">Daily workflows</h2>
@@ -61,42 +150,10 @@
                     <a href="/api/chat/jobs" data-i18n-key="admin.chatJobs">Chat Jobs</a>
                 </div>
             </section>
-        </section>
-        <section class="admin-health" aria-labelledby="admin-health-heading">
-            <div class="admin-health-header">
-                <div>
-                    <h2 id="admin-health-heading" data-i18n-key="admin.healthSnapshot">Safe Health Summary</h2>
-                    <p>
-                        <time id="admin-health-updated" data-i18n-key="admin.healthNotUpdated">Not updated yet</time>
-                    </p>
-                </div>
-                <button id="admin-health-refresh" class="admin-health-refresh" type="button" data-i18n-key="admin.healthRefresh">Refresh</button>
-            </div>
-            <p id="admin-health-output" data-i18n-key="admin.loading" class="admin-health-feedback" role="status" aria-live="polite">loading...</p>
-            <dl class="admin-health-grid">
-                <div>
-                    <dt data-i18n-key="admin.healthStatus">Service</dt>
-                    <dd id="admin-health-status">-</dd>
-                </div>
-                <div>
-                    <dt data-i18n-key="admin.healthSession">Current session</dt>
-                    <dd id="admin-health-session">-</dd>
-                </div>
-                <div>
-                    <dt data-i18n-key="admin.healthRole">Current character</dt>
-                    <dd id="admin-health-role">-</dd>
-                </div>
-                <div>
-                    <dt data-i18n-key="admin.healthChannels">Channels</dt>
-                    <dd id="admin-health-channels">-</dd>
-                </div>
-                <div>
-                    <dt data-i18n-key="admin.healthJobs">Agent jobs</dt>
-                    <dd id="admin-health-jobs">-</dd>
-                </div>
-            </dl>
-        </section>
+          </section>
+        </details>
     </main>
+    <script type="module" src="/web/assets/shell-admin-navigation.js?v=uiux-2"></script>
     <script type="module" src="/web/assets/admin-app.js?v=ux-public-1&uiux=2"></script>
 </body>
 </html>

@@ -1,0 +1,37 @@
+    <div
+        id="window-file-drop-overlay"
+        class="window-file-drop-overlay"
+        aria-hidden="true"
+        hidden
+    >
+        <div class="window-file-drop-card">
+            <p class="window-file-drop-title" data-i18n-key="console.dropUploadTitle">Drop to upload attachments</p>
+            <p class="window-file-drop-text" data-i18n-key="console.dropUploadText">Images upload as image attachments; other files upload as file attachments.</p>
+        </div>
+    </div>
+
+    <dialog
+        id="message-image-dialog"
+        class="message-image-dialog"
+        aria-label="Image preview"
+        data-i18n-aria-label-key="console.imagePreview"
+    >
+        <div class="message-image-dialog-body">
+            <div class="message-image-dialog-actions">
+                <button
+                    id="message-image-dialog-close"
+                    class="ghost-button ghost-button-compact"
+                    type="button"
+                >
+                    <span data-i18n-key="console.close">Close</span>
+                </button>
+            </div>
+            <img
+                id="message-image-dialog-image"
+                class="message-image-dialog-image"
+                src=""
+                alt="Image preview"
+                data-i18n-alt-key="console.imagePreview"
+            >
+        </div>
+    </dialog>

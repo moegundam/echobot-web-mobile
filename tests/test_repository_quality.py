@@ -67,6 +67,7 @@ class RepositoryQualityTests(unittest.TestCase):
         self.assertIn("workflow_call:", ci)
         self.assertIn("requirements-dev.txt", ci)
         self.assertIn("scripts/browser_smoke.py", ci)
+        self.assertIn("pillow_backport.py apply", ci)
         self.assertIn("python -m pip_audit", ci)
         self.assertIn("--requirement requirements.txt", ci)
         self.assertIn("--disable-pip", ci)

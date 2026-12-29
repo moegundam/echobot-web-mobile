@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import os
+from copy import deepcopy
 import sqlite3
 import threading
 from contextlib import contextmanager
@@ -9,6 +11,7 @@ from pathlib import Path
 from typing import Iterator
 from urllib.parse import quote
 
+from .history_index import HistoryHasher, HistoryIndex
 from .sessions import (
     ChatSession,
     SessionInfo,
@@ -18,6 +21,25 @@ from .sessions import (
     message_to_dict,
     normalize_session_name,
 )
+from .session_paging import page_window, sqlite_session_matches
+
+
+_SUMMARY_SELECT = (
+    "SELECT s.name, s.updated_at, s.metadata_json, "
+    "(SELECT COUNT(*) FROM messages m WHERE m.session_name = s.name) AS message_count "
+    "FROM sessions s"
+)
+
+
+def _summary_from_row(row: sqlite3.Row) -> SessionInfo:
+    try:
+        metadata = json.loads(row["metadata_json"])
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid session metadata: {row['name']}") from exc
+    return SessionInfo(
+        name=str(row["name"]), message_count=int(row["message_count"]),
+        updated_at=str(row["updated_at"]), metadata=_read_metadata(metadata),
+    )
 
 
 class SQLiteSessionStore:
@@ -41,6 +63,9 @@ class SQLiteSessionStore:
             isolation_level=None,
         )
         self.connection.row_factory = sqlite3.Row
+        self.connection.create_function(
+            "echobot_session_matches", 4, sqlite_session_matches, deterministic=True,
+        )
         self.connection.execute("PRAGMA foreign_keys = ON")
         self.connection.execute("PRAGMA journal_mode = WAL")
         self.connection.execute(
@@ -71,6 +96,9 @@ class SQLiteSessionStore:
             isolation_level=None,
         )
         instance.connection.row_factory = sqlite3.Row
+        instance.connection.create_function(
+            "echobot_session_matches", 4, sqlite_session_matches, deterministic=True,
+        )
         instance.connection.execute("PRAGMA query_only = ON")
         instance.connection.execute(
             f"PRAGMA busy_timeout = {max(int(busy_timeout_ms), 1)}"
@@ -290,28 +318,57 @@ class SQLiteSessionStore:
         with self._lock:
             return self._current_pointer_locked()
 
+    def session_stamp(self, name: str) -> tuple[int, int]:
+        # data_version covers other connections; total_changes covers our own writes.
+        with self._lock:
+            version = self.connection.execute("PRAGMA data_version").fetchone()[0]
+            return version, self.connection.total_changes
+
     def list_sessions(self) -> list[SessionInfo]:
         with self._lock:
-            rows = self.connection.execute(
-                "SELECT s.name, s.updated_at, s.metadata_json, "
-                "(SELECT COUNT(*) FROM messages m WHERE m.session_name = s.name) AS message_count "
-                "FROM sessions s ORDER BY s.updated_at DESC"
-            ).fetchall()
-            result: list[SessionInfo] = []
-            for row in rows:
-                try:
-                    metadata = json.loads(row["metadata_json"])
-                except (TypeError, ValueError, json.JSONDecodeError) as exc:
-                    raise ValueError(f"Invalid session metadata: {row['name']}") from exc
-                result.append(
-                    SessionInfo(
-                        name=str(row["name"]),
-                        message_count=int(row["message_count"]),
-                        updated_at=str(row["updated_at"]),
-                        metadata=_read_metadata(metadata),
-                    )
-                )
+            use_cache = os.getenv("ECHOBOT_SESSION_INDEX", "1").lower() not in {"0", "false", "off"}
+            stamp = self.session_stamp("")
+            cached = getattr(self, "_summary_cache", None)
+            if use_cache and cached and cached[0] == stamp:
+                return deepcopy(cached[1])
+            rows = self.connection.execute(_SUMMARY_SELECT + " ORDER BY s.updated_at DESC")
+            result = [_summary_from_row(row) for row in rows]
+            if use_cache and stamp == self.session_stamp(""):
+                self._summary_cache = (stamp, deepcopy(result))
             return result
+
+    def session_page(
+        self,
+        *,
+        query: str,
+        mode: str,
+        page: int,
+        page_size: int,
+        excluded: set[str],
+    ) -> tuple[list[SessionInfo], int, int]:
+        """Query filtered SQLite summaries in one read snapshot, without messages."""
+        excluded_names = sorted({str(name) for name in excluded})
+        query_text = str(query or "").strip()
+        mode_text = str(mode or "").strip()
+        filters: list[str] = []
+        params: list[object] = []
+        if query_text or mode_text:
+            filters.append("echobot_session_matches(s.name, s.metadata_json, ?, ?) = 1")
+            params.extend((query_text, mode_text))
+        if excluded_names:
+            filters.append("s.name NOT IN (" + ", ".join("?" for _ in excluded_names) + ")")
+            params.extend(excluded_names)
+        where = " WHERE " + " AND ".join(filters) if filters else ""
+        with self._lock, self._read_transaction_locked():
+            total = int(self.connection.execute(
+                "SELECT COUNT(*) FROM sessions s" + where, params,
+            ).fetchone()[0])
+            current, offset = page_window(total, page, page_size)
+            rows = self.connection.execute(
+                _SUMMARY_SELECT + where + " ORDER BY s.updated_at DESC, s.name ASC LIMIT ? OFFSET ?",
+                [*params, page_size, offset],
+            ).fetchall()
+        return [_summary_from_row(row) for row in rows], total, current
 
     def has_session(self, name: str) -> bool:
         normalized_name = normalize_session_name(name)
@@ -347,9 +404,18 @@ class SQLiteSessionStore:
         if touch:
             session.updated_at = _now_text()
         metadata_json = json.dumps(session.metadata, ensure_ascii=False)
+        messages = [
+            json.dumps(message_to_dict(message), ensure_ascii=False)
+            for message in session.history
+        ]
+        existing_messages = self._stored_messages_locked(session.name)
         self.connection.execute(
-            "INSERT OR REPLACE INTO sessions(name, updated_at, compressed_summary, metadata_json) "
-            "VALUES (?, ?, ?, ?)",
+            "INSERT INTO sessions(name, updated_at, compressed_summary, metadata_json) "
+            "VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(name) DO UPDATE SET "
+            "updated_at = excluded.updated_at, "
+            "compressed_summary = excluded.compressed_summary, "
+            "metadata_json = excluded.metadata_json",
             (
                 session.name,
                 session.updated_at,
@@ -357,21 +423,86 @@ class SQLiteSessionStore:
                 metadata_json,
             ),
         )
+        if existing_messages == messages[:len(existing_messages)]:
+            for position, message_json in enumerate(
+                messages[len(existing_messages):], start=len(existing_messages),
+            ):
+                self.connection.execute(
+                    "INSERT INTO messages(session_name, position, message_json) VALUES (?, ?, ?)",
+                    (session.name, position, message_json),
+                )
+            return
+
         self.connection.execute(
             "DELETE FROM messages WHERE session_name = ?",
             (session.name,),
         )
-        for position, message in enumerate(session.history):
+        for position, message_json in enumerate(messages):
             self.connection.execute(
                 "INSERT INTO messages(session_name, position, message_json) VALUES (?, ?, ?)",
                 (
                     session.name,
                     position,
-                    json.dumps(message_to_dict(message), ensure_ascii=False),
+                    message_json,
                 ),
             )
 
+    def history_index(self, name: str, prefix_count: int | None) -> HistoryIndex | None:
+        if os.getenv("ECHOBOT_SESSION_INDEX", "1").lower() in {"0", "false", "off"}:
+            return None
+        name = normalize_session_name(name)
+        with self._lock:
+            if self.connection.in_transaction:
+                return self._history_index_locked(name, prefix_count)
+            with self._read_transaction_locked():
+                return self._history_index_locked(name, prefix_count)
+
+    def _history_index_locked(self, name: str, prefix_count: int | None) -> HistoryIndex | None:
+        header = self._session_header_locked(name)
+        hasher = HistoryHasher(prefix_count)
+        rows = self.connection.execute(
+            "SELECT position, CAST(message_json AS BLOB) FROM messages "
+            "WHERE session_name = ? ORDER BY position", (name,),
+        )
+        for position, raw in rows:
+            if position != hasher.count:
+                return None  # Legacy sparse positions use the full ordered reader.
+            hasher.add(raw)
+        return hasher.finish(header)
+
+    def history_slice(self, name: str, start: int, end: int):
+        """Use the session/position index, with full-read fallback for legacy gaps."""
+        with self._lock:
+            rows = self.connection.execute(
+                "SELECT message_json FROM messages WHERE session_name = ? "
+                "AND position >= ? AND position < ? ORDER BY position",
+                (normalize_session_name(name), start, end),
+            ).fetchall()
+        if len(rows) != end - start:
+            return None
+        return [message_from_dict(json.loads(row["message_json"])) for row in rows]
+
+    def _stored_messages_locked(self, name: str) -> list[str]:
+        rows = self.connection.execute(
+            "SELECT message_json FROM messages WHERE session_name = ? "
+            "ORDER BY position ASC",
+            (name,),
+        ).fetchall()
+        return [str(row["message_json"]) for row in rows]
+
     def _load_session_locked(self, normalized_name: str) -> ChatSession:
+        session = self._session_header_locked(normalized_name)
+        rows = self.connection.execute(
+            "SELECT message_json FROM messages WHERE session_name = ? "
+            "ORDER BY position ASC",
+            (normalized_name,),
+        )
+        session.history = [
+            message_from_dict(json.loads(item["message_json"])) for item in rows
+        ]
+        return session
+
+    def _session_header_locked(self, normalized_name: str) -> ChatSession:
         row = self.connection.execute(
             "SELECT name, updated_at, compressed_summary, metadata_json "
             "FROM sessions WHERE name = ?",
@@ -379,21 +510,13 @@ class SQLiteSessionStore:
         ).fetchone()
         if row is None:
             raise ValueError(f"Session not found: {normalized_name}")
-        rows = self.connection.execute(
-            "SELECT message_json FROM messages WHERE session_name = ? "
-            "ORDER BY position ASC",
-            (normalized_name,),
-        ).fetchall()
-        history = [
-            message_from_dict(json.loads(item["message_json"])) for item in rows
-        ]
         try:
             metadata = json.loads(row["metadata_json"])
         except (TypeError, ValueError, json.JSONDecodeError) as exc:
             raise ValueError(f"Invalid session metadata: {normalized_name}") from exc
         return ChatSession(
             name=str(row["name"]),
-            history=history,
+            history=[],
             updated_at=str(row["updated_at"]),
             compressed_summary=str(row["compressed_summary"]),
             metadata=_read_metadata(metadata),

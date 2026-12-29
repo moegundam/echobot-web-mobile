@@ -4,18 +4,17 @@ import re
 import unittest
 from pathlib import Path
 
+from echobot.app.console_template import assemble_console
+from locale_sources import locale_sources
+from css_imports import read_css_bundle
+
 
 WEB_ROOT = Path(__file__).resolve().parents[1] / "echobot" / "app" / "web"
 
 
 def _read_i18n_sources() -> str:
-    paths = [
-        WEB_ROOT / "shell-i18n.js",
-        WEB_ROOT / "i18n" / "catalog-en.js",
-        WEB_ROOT / "i18n" / "catalog-zh-Hant.js",
-        WEB_ROOT / "i18n" / "catalog-zh-Hans.js",
-    ]
-    return "\n".join(path.read_text(encoding="utf-8") for path in paths)
+    shell = (WEB_ROOT / "shell-i18n.js").read_text(encoding="utf-8")
+    return "\n".join([shell, *locale_sources()])
 
 
 def _read_stage_sources() -> str:
@@ -36,7 +35,7 @@ class WebStaticAssetTests(unittest.TestCase):
         self.assertIn('contentKey: "console.emptySessionStart"', history_js)
 
     def test_console_applies_operator_capabilities_without_exposing_admin_controls(self) -> None:
-        html = (WEB_ROOT / "index.html").read_text(encoding="utf-8")
+        html = assemble_console(WEB_ROOT)
         app_js = (WEB_ROOT / "app.js").read_text(encoding="utf-8")
         access_js = (WEB_ROOT / "features" / "access.js").read_text(encoding="utf-8")
         chat_runner_js = (
@@ -57,7 +56,7 @@ class WebStaticAssetTests(unittest.TestCase):
     def test_display_mode_uses_layout_mode_contract(self) -> None:
         display_mode_js = (WEB_ROOT / "shell-display-mode.js").read_text(encoding="utf-8")
         responsive_css = (WEB_ROOT / "styles" / "responsive.css").read_text(encoding="utf-8")
-        shell_pages_css = (WEB_ROOT / "styles" / "shell-pages.css").read_text(encoding="utf-8")
+        shell_pages_css = read_css_bundle(WEB_ROOT / "styles", "shell-pages.css")
         i18n_js = _read_i18n_sources()
 
         self.assertIn("dataset.layoutMode", display_mode_js)
@@ -86,7 +85,7 @@ class WebStaticAssetTests(unittest.TestCase):
 
         failures: list[str] = []
         for html_path in sorted(WEB_ROOT.glob("*.html")):
-            html = html_path.read_text(encoding="utf-8")
+            html = assemble_console(WEB_ROOT) if html_path.name == "index.html" else html_path.read_text(encoding="utf-8")
             for match in re.finditer(r"<([A-Za-z][\w:-]*)([^<>]*)>", html):
                 tag_name = match.group(1).lower()
                 if tag_name in {"html", "meta", "link", "script"}:
@@ -102,7 +101,7 @@ class WebStaticAssetTests(unittest.TestCase):
         self.assertEqual([], failures)
 
     def test_console_exposes_role_model_profile_and_control_groups(self) -> None:
-        html = (WEB_ROOT / "index.html").read_text(encoding="utf-8")
+        html = assemble_console(WEB_ROOT)
         app_js = (WEB_ROOT / "app.js").read_text(encoding="utf-8")
         sessions_js = (WEB_ROOT / "features" / "sessions.js").read_text(encoding="utf-8")
         session_sidebar_js = (WEB_ROOT / "features" / "sessions" / "sidebar.js").read_text(encoding="utf-8")
@@ -112,7 +111,7 @@ class WebStaticAssetTests(unittest.TestCase):
         runtime_edits_js = (WEB_ROOT / "features" / "runtime-edits.js").read_text(encoding="utf-8")
         asr_js = (WEB_ROOT / "features" / "asr.js").read_text(encoding="utf-8")
         base_css = (WEB_ROOT / "styles" / "base.css").read_text(encoding="utf-8")
-        panels_css = (WEB_ROOT / "styles" / "panels.css").read_text(encoding="utf-8")
+        panels_css = read_css_bundle(WEB_ROOT / "styles", "panels.css")
         responsive_css = (WEB_ROOT / "styles" / "responsive.css").read_text(encoding="utf-8")
         i18n_js = _read_i18n_sources()
         live2d_render_js = (
@@ -220,7 +219,7 @@ class WebStaticAssetTests(unittest.TestCase):
         self.assertIn("noteInput.name = noteFieldName", live2d_render_js)
         self.assertIn("input.name = inputFieldName", live2d_render_js)
         self.assertIn("shortcutInput.name = shortcutFieldName", live2d_render_js)
-        self.assertIn("syncModelProfileFromServer", app_js)
+        self.assertIn("await syncModelProfileFromServer()", app_js)
         self.assertIn("selectConsoleModelProfile", app_js)
         self.assertIn("updateSessionRuntimeOverrides", app_js)
         self.assertIn("buildConsoleRuntimeOverride", app_js)
@@ -357,7 +356,7 @@ class WebStaticAssetTests(unittest.TestCase):
         voice_html = (WEB_ROOT / "voice-models.html").read_text(encoding="utf-8")
         live2d_html = (WEB_ROOT / "live2d.html").read_text(encoding="utf-8")
         characters_html = (WEB_ROOT / "characters.html").read_text(encoding="utf-8")
-        shell_pages_css = (WEB_ROOT / "styles" / "shell-pages.css").read_text(encoding="utf-8")
+        shell_pages_css = read_css_bundle(WEB_ROOT / "styles", "shell-pages.css")
         i18n_js = _read_i18n_sources()
 
         self.assertIn('<h1 class="sr-only" data-i18n-key="stage.pageTitle">', stage_html)
@@ -634,7 +633,7 @@ class WebStaticAssetTests(unittest.TestCase):
         self.assertIn('source.addEventListener("assistant_delta"', stage_js)
         self.assertIn('source.addEventListener("assistant_final"', stage_js)
         self.assertIn('source.addEventListener("character_state"', stage_js)
-        self.assertIn("void refreshStageContext({ reloadLive2D: true });", stage_js)
+        self.assertIn("const pending = refreshStageContext({ reloadLive2D: true });", stage_js)
         self.assertIn("stageTtsRequestBody(spokenText)", stage_js)
         self.assertIn("body.provider = provider", stage_js)
         self.assertIn("body.voice = voice", stage_js)
@@ -873,7 +872,7 @@ class WebStaticAssetTests(unittest.TestCase):
         self.assertIn("modelProfilesPayloadFromConfig", models_js)
         self.assertIn("modelProfilesPayloadFromConfig", voice_js)
         self.assertIn("modelProfilesPayloadFromConfig", live2d_js)
-        self.assertIn('<title data-i18n-key="console.pageTitle">EchoBot</title>', (WEB_ROOT / "index.html").read_text(encoding="utf-8"))
+        self.assertIn('<title data-i18n-key="console.pageTitle">EchoBot</title>', assemble_console(WEB_ROOT))
         self.assertIn('"console.sessionSettingSource": "Entry point"', i18n_js)
         self.assertIn('"sessions.channelType": "Entry point type"', i18n_js)
         self.assertIn("createProfileFromSelection", live2d_js)
@@ -922,7 +921,10 @@ class WebStaticAssetTests(unittest.TestCase):
             self.assertGreaterEqual(i18n_js.count(f'"{key}"'), 3)
 
     def test_channels_page_has_edit_and_smoke_controls(self) -> None:
-        channels_js = (WEB_ROOT / "channels-app.js").read_text(encoding="utf-8")
+        channels_js = (
+            (WEB_ROOT / "channels-app.js").read_text(encoding="utf-8")
+            + (WEB_ROOT / "features/channel-text.js").read_text(encoding="utf-8")
+        )
         i18n_js = _read_i18n_sources()
 
         self.assertIn('buildEditableChannelCard', channels_js)

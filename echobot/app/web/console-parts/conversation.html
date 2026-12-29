@@ -1,0 +1,118 @@
+            <section
+                id="console-chat-workspace"
+                class="conversation-panel"
+                aria-label="Current session"
+                data-i18n-aria-label-key="console.currentSession"
+                data-console-workspace-region="chat"
+            >
+                <div class="panel-section messages-section">
+                    <div class="messages-header">
+                        <p class="section-title" data-i18n-key="console.conversation">Conversation</p>
+                        <span id="run-status" class="muted-text message-status" data-i18n-key="console.waitingInput">Waiting for input</span>
+                    </div>
+                    <details id="agent-trace-panel" class="agent-trace-panel" hidden>
+                        <summary class="agent-trace-summary">
+                            <div class="agent-trace-summary-main">
+                                <p class="section-title" data-i18n-key="console.agentTraceLog">Agent Trace Log</p>
+                                <span id="agent-trace-summary-text" class="muted-text" data-i18n-key="console.waitingBackgroundJob">
+                                    Waiting for a background task
+                                </span>
+                            </div>
+                            <span id="agent-trace-count" class="agent-trace-count" data-i18n-key="console.traceCountZero">0 items</span>
+                        </summary>
+                        <div class="agent-trace-panel-body">
+                            <div id="agent-trace-events" class="agent-trace-events"></div>
+                        </div>
+                    </details>
+                    <div id="messages" class="messages"></div>
+                </div>
+
+                <form id="chat-form" class="composer">
+                    <label class="composer-label" for="prompt-input" data-i18n-key="console.inputMessage">Message</label>
+                    <textarea
+                        id="prompt-input"
+                        rows="4"
+                        placeholder="Example: help me plan today's work priorities."
+                        data-i18n-placeholder-key="console.promptPlaceholder"
+                    ></textarea>
+                    <div id="composer-files" class="composer-files" hidden></div>
+                    <div id="composer-images" class="composer-images" hidden></div>
+                    <input
+                        id="composer-file-input"
+                        type="file"
+                        multiple
+                        hidden
+                    >
+                    <input
+                        id="composer-image-input"
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/*"
+                        multiple
+                        hidden
+                    >
+                    <div
+                        id="composer-status-banner"
+                        class="composer-status-banner"
+                        role="status"
+                        aria-live="polite"
+                        hidden
+                    >
+                        <span data-i18n-key="console.composerBusyBanner">A background task is running. Text sending and recording are temporarily disabled. Use Stop Task above to end the current task.</span>
+                    </div>
+                    <div class="composer-actions">
+                        <span class="muted-text" data-i18n-key="console.shiftEnter">Shift + Enter for a new line</span>
+                        <div class="composer-action-buttons">
+                            <button
+                                id="composer-file-button"
+                                class="ghost-button icon-button"
+                                type="button"
+                                title="Add file"
+                                aria-label="Add file"
+                                data-i18n-title-key="console.addFile"
+                                data-i18n-aria-label-key="console.addFile"
+                            >
+                                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                                    <path
+                                        d="M16.5 6.75v9.75a4.5 4.5 0 0 1-9 0v-10.5a3 3 0 1 1 6 0v9a1.5 1.5 0 1 1-3 0V7.5a.75.75 0 0 0-1.5 0v7.5a3 3 0 1 0 6 0v-9a4.5 4.5 0 1 0-9 0v10.5a6 6 0 1 0 12 0V6.75a.75.75 0 0 0-1.5 0Z"
+                                        fill="currentColor"
+                                    />
+                                </svg>
+                            </button>
+                            <button
+                                id="composer-image-button"
+                                class="ghost-button icon-button"
+                                type="button"
+                                title="Add image"
+                                aria-label="Add image"
+                                data-i18n-title-key="console.addImage"
+                                data-i18n-aria-label-key="console.addImage"
+                            >
+                                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                                    <path
+                                        d="M6 4.5A2.5 2.5 0 0 0 3.5 7v10A2.5 2.5 0 0 0 6 19.5h12a2.5 2.5 0 0 0 2.5-2.5V7A2.5 2.5 0 0 0 18 4.5H6Zm0 1.5h12c.55 0 1 .45 1 1v8.26l-3.22-3.22a1.5 1.5 0 0 0-2.12 0l-1.9 1.9-2.45-2.45a1.5 1.5 0 0 0-2.12 0L5 14.67V7c0-.55.45-1 1-1Zm2.75 2.25a1.75 1.75 0 1 0 0 3.5 1.75 1.75 0 0 0 0-3.5ZM5 16.79l3.37-3.37 3.03 3.03 2.96-2.96a.5.5 0 0 1 .71 0L18.29 17H6a1 1 0 0 1-1-1v-.21Z"
+                                        fill="currentColor"
+                                    />
+                                </svg>
+                            </button>
+                            <button
+                                id="record-button"
+                                class="ghost-button icon-button record-button"
+                                type="button"
+                                title="Start recording"
+                                aria-label="Start recording"
+                                data-i18n-title-key="console.startRecording"
+                                data-i18n-aria-label-key="console.startRecording"
+                            >
+                                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                                    <path
+                                        d="M12 15.5a3.5 3.5 0 0 0 3.5-3.5V7a3.5 3.5 0 1 0-7 0v5a3.5 3.5 0 0 0 3.5 3.5Zm6-3.5a1 1 0 0 0-2 0 4 4 0 0 1-8 0 1 1 0 0 0-2 0 6 6 0 0 0 5 5.91V21a1 1 0 1 0 2 0v-3.09A6 6 0 0 0 18 12Z"
+                                        fill="currentColor"
+                                    />
+                                </svg>
+                            </button>
+                            <button id="send-button" class="primary-button" type="submit" data-i18n-key="console.send">Send</button>
+                        </div>
+                    </div>
+                </form>
+                <p id="assistant-announcement" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
+            </section>

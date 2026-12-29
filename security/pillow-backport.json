@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "package": "Pillow",
+  "version": "13.0.0",
+  "advisory": "CVE-2026-137940",
+  "upstream_commit": "f1d7ae17507a9131ee5f7599dd045a6ef4d40e08",
+  "upstream_patch_sha256": "53975af1d4e10057ac91a745343b91dc259d60ce4ee101f68459c107fedce035",
+  "source_url": "https://files.pythonhosted.org/packages/source/p/pillow/pillow-13.0.0.tar.gz",
+  "source_sha256": "cdcd1ba258178f7356d74170c9a81ba4eab6a5d55748bc402a5a2a6fe6be3510",
+  "imagingmath_source_sha256": "ec159e5f604c49120db05879aecb50bf18e69a9ec71e1d765fb2315cfe5712a9",
+  "patched_source_sha256": "d697d3af7939a965bd9d1d8778b4e5a65d9393cbaa9b74f8146e1f6a3de7d1dc"
+}

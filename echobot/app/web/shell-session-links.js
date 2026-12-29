@@ -1,4 +1,17 @@
+import { hasPrivateView } from "./modules/private-view.js";
+
 export const SHELL_SESSION_STORAGE_KEY = "echobot.web.session";
+
+let currentTabSession = "";
+
+export function storedSessionName() {
+    if (hasPrivateView()) return currentTabSession;
+    try {
+        return String(window.localStorage.getItem(SHELL_SESSION_STORAGE_KEY) || "").trim();
+    } catch {
+        return "";
+    }
+}
 
 export function initShellSessionLinks() {
     const sessionName = resolveShellSessionName();
@@ -10,6 +23,10 @@ export function initShellSessionLinks() {
 
 export function rememberShellSessionName(sessionName) {
     const normalizedSessionName = normalizeSessionName(sessionName);
+    if (hasPrivateView()) {
+        currentTabSession = normalizedSessionName;
+        return normalizedSessionName;
+    }
     try {
         window.localStorage.setItem(SHELL_SESSION_STORAGE_KEY, normalizedSessionName);
     } catch (_error) {
@@ -26,18 +43,7 @@ export function resolveShellSessionName() {
         return querySessionName;
     }
 
-    try {
-        const storedSessionName = normalizeSessionName(
-            window.localStorage.getItem(SHELL_SESSION_STORAGE_KEY),
-        );
-        if (storedSessionName) {
-            return storedSessionName;
-        }
-    } catch (_error) {
-        // Fall through to the default session.
-    }
-
-    return "default";
+    return normalizeSessionName(storedSessionName());
 }
 
 function hrefWithSessionName(href, sessionName) {

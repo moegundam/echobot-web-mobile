@@ -1,4 +1,8 @@
-import { initShellI18n } from "./shell-i18n.js?v=ux-public-1&uiux=2";
+import "./modules/install-app.js";
+import { initReviewCenter } from "./features/review-center.js";
+import { initAdminFind } from "./features/admin-find.js";
+import { overviewController } from "./features/admin-overview.js";
+import { initShellI18n } from "./shell-i18n.js?v=ux-public-1&uiux=2&scope=admin";
 import { initShellDisplayMode } from "./shell-display-mode.js?v=site-public-6";
 import { initShellSessionLinks } from "./shell-session-links.js?v=site-public-6";
 import { requestJson } from "./modules/api.js";
@@ -25,6 +29,9 @@ const i18n = initShellI18n({
 const displayMode = initShellDisplayMode({ t: i18n.t });
 initShellSessionLinks();
 
+const finder = initAdminFind(requestJson, i18n.t);
+const overview = overviewController(requestJson, i18n.t);
+const review = initReviewCenter({ request: requestJson, t: i18n.t, onDecision: overview.load });
 healthElements.refresh?.addEventListener("click", loadHealthSnapshot);
 void loadHealthSnapshot();
 
@@ -33,6 +40,7 @@ async function loadHealthSnapshot() {
         return;
     }
 
+    const summary = overview.load();
     healthErrorMessage = "";
     healthElements.refresh.disabled = true;
     healthElements.refresh.setAttribute("aria-busy", "true");
@@ -47,6 +55,7 @@ async function loadHealthSnapshot() {
         healthErrorMessage = error.message || String(error);
         renderHealthSnapshot();
     } finally {
+        await summary;
         healthElements.refresh.disabled = false;
         healthElements.refresh.removeAttribute("aria-busy");
     }
@@ -125,6 +134,9 @@ function renderHealthSnapshot() {
 }
 
 function renderUpdatedAt() {
+    const summary = document.getElementById("short-health-state");
+    summary.textContent = healthElements.status.textContent;
+    summary.dataset.state = healthElements.status.dataset.state;
     if (!healthElements.updated) {
         return;
     }
@@ -146,5 +158,8 @@ function renderUpdatedAt() {
 }
 
 function refreshLocalizedAdminText() {
+    review.render();
+    finder.render();
+    overview.render();
     renderHealthSnapshot();
 }

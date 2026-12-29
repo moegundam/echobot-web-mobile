@@ -1,4 +1,5 @@
-import { initShellI18n } from "./shell-i18n.js?v=session-runtime-p1-3&uiux=3";
+import { readString, writeString } from "./core/storage.js?v=stage-view-1";
+import { initShellI18n } from "./shell-i18n.js?v=session-runtime-p1-3&uiux=3&scope=stage";
 import { initShellDisplayMode } from "./shell-display-mode.js?v=session-centered-2";
 import { initShellAccessContext } from "./shell-access.js?v=rbac-nav-1";
 import {
@@ -39,6 +40,7 @@ const stageModelProfileLabel = document.getElementById("stage-model-profile-labe
 const stageVoiceProfileLabel = document.getElementById("stage-voice-profile-label");
 const stageLive2DProfileLabel = document.getElementById("stage-live2d-profile-label");
 const stageChannelLabel = document.getElementById("stage-channel-label");
+const renderModeSelect = document.getElementById("stage-render-mode");
 
 let sessionName = resolveSessionName();
 let subtitleText = "";
@@ -225,7 +227,14 @@ function refreshLocalizedStageText() {
     }
 }
 
+const modeKey = "echobot.stage.renderMode";
 async function init() {
+    const preferred = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "text" : "full";
+    let mode = preferred;
+    try { mode = readString(modeKey, preferred); } catch { /* Storage may be disabled. */ }
+    if (!["text", "energy", "full"].includes(mode)) mode = preferred;
+    renderModeSelect.value = mode;
+    live2dController.setRenderMode(mode, {initial:true});
     setSubtitlesHidden(menuController.getSubtitlesHidden(), { persist: false });
     setStageMenuOpen(false, { restoreFocus: false });
     setStatus("stage.status.connecting");
@@ -239,6 +248,15 @@ async function init() {
 
 sessionSelect?.addEventListener("change", () => {
     void runtimeController.setActiveSessionName(sessionSelect.value, { reconnect: true });
+});
+
+renderModeSelect?.addEventListener("change", () => {
+    live2dController.setRenderMode(renderModeSelect.value);
+    try { writeString(modeKey, renderModeSelect.value); } catch { /* Use this page only. */ }
+});
+
+document.addEventListener("visibilitychange", () => {
+    live2dController.setVisibility(document.hidden);
 });
 
 refreshLocalizedStageText();

@@ -16,6 +16,29 @@ from echobot.app.services.runtime_model_repositories import (
 
 
 class RuntimeModelCanonicalStoreTests(unittest.TestCase):
+    def test_domain_projections_separate_runtime_values_from_public_profiles(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            profiles = ModelProfileService(Path(temp_dir) / ".echobot")
+            chat = LLMModelRepository(profiles)
+            voice = VoiceModelRepository(profiles)
+            avatar = Live2DModelRepository(profiles)
+            chat.update("a", {"model": "fixture-model", "api_key": "synthetic-chat"})
+            voice.update("a", {"tts": {"voice": "fixture-voice", "api_key": "synthetic-tts"}})
+            avatar.update("a", {"selection_key": "fixture-avatar"})
+            self.assertEqual(chat.get_runtime_profile("a")["chat"]["api_key"], "synthetic-chat")
+            self.assertEqual(voice.get_runtime_profile("a")["tts"]["api_key"], "synthetic-tts")
+            for repository, section, field, value in (
+                (chat, "chat", "model", "fixture-model"),
+                (voice, "tts", "voice", "fixture-voice"),
+                (avatar, "live2d", "selection_key", "fixture-avatar"),
+            ):
+                payload = repository.list_payload()
+                profile = next(item for item in payload["profiles"] if item["profile_id"] == "a")
+                self.assertEqual(profile[section][field], value)
+                self.assertFalse({"chat", "tts", "asr", "live2d"} - profile.keys())
+                self.assertNotIn("synthetic-", json.dumps(payload, ensure_ascii=False))
+                self.assertNotIn("api_key", profile[section])
+
     def test_domain_stores_import_legacy_once_without_writing_it_back(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             storage_root = Path(temp_dir) / ".echobot"

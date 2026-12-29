@@ -4,6 +4,8 @@ import logging
 import asyncio
 import json
 import mimetypes
+from importlib import import_module
+from types import ModuleType
 from typing import TYPE_CHECKING, Any
 from urllib import error, request
 
@@ -12,20 +14,27 @@ from ..base import BaseChannel
 from ..types import OutboundMessage
 from ...models import message_content_to_text
 
-try:
-    import discord
-
-    DISCORD_AVAILABLE = True
-except ImportError:  # pragma: no cover - exercised in runtime environments
-    discord = Any
-    DISCORD_AVAILABLE = False
-
 if TYPE_CHECKING:  # pragma: no cover
     from discord import Client as DiscordClient
 
 
 logger = logging.getLogger(__name__)
 _MAX_MESSAGE_LENGTH = 1900
+
+
+def load_discord() -> ModuleType | None:
+    """Only native bot startup and explicit diagnostics need the optional SDK."""
+    try:
+        return import_module("discord")
+    except ImportError:
+        return None
+
+
+def __getattr__(name: str):
+    # Keep the existing public availability probe lazy for third-party integrations.
+    if name == "DISCORD_AVAILABLE":
+        return load_discord() is not None
+    raise AttributeError(name)
 
 
 class DiscordChannel(BaseChannel):
@@ -44,7 +53,8 @@ class DiscordChannel(BaseChannel):
             )
             self._running = True
             return
-        if not DISCORD_AVAILABLE:
+        discord = await asyncio.to_thread(load_discord)
+        if discord is None:
             logger.error(
                 "Discord bot events require discord.py. Install discord.py before "
                 "enabling native Discord bot polling.",

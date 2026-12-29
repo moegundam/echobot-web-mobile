@@ -1,3 +1,4 @@
+import { rememberShellSessionName } from "../../shell-session-links.js?v=site-public-6";
 import { DOM } from "../../core/dom.js";
 import { appState, audioState, chatState, roleState, sessionState } from "../../core/store.js";
 import {
@@ -58,7 +59,7 @@ export function createChatRunner(deps) {
         );
         sessionState.currentSessionName = sessionName;
         DOM.sessionLabel.textContent = t("console.sessionLabel", { session: sessionName });
-        window.localStorage.setItem("echobot.web.session", sessionName);
+        rememberShellSessionName(sessionName);
 
         stopSpeechPlayback();
         setActiveBackgroundJob("");
@@ -67,7 +68,7 @@ export function createChatRunner(deps) {
         const speechSession = audioState.ttsEnabled ? createSpeechSession() : null;
         setRunStatus(t("console.requestingReply"));
 
-        addMessage(
+        const userMessageId = addMessage(
             "user",
             buildUserMessageContent(
                 prompt,
@@ -132,7 +133,7 @@ export function createChatRunner(deps) {
             if (response.session_name) {
                 sessionState.currentSessionName = normalizeSessionName(response.session_name);
                 DOM.sessionLabel.textContent = t("console.sessionLabel", { session: sessionState.currentSessionName });
-                window.localStorage.setItem("echobot.web.session", sessionState.currentSessionName);
+                rememberShellSessionName(sessionState.currentSessionName);
             }
             roleState.currentRoleName = response.role_name || roleState.currentRoleName;
 
@@ -219,6 +220,10 @@ export function createChatRunner(deps) {
             await syncCurrentSessionFromServer({
                 force: true,
                 announceNewMessages: false,
+                removePreview() {
+                    removeMessage(userMessageId);
+                    if (assistantMessageId) removeMessage(assistantMessageId);
+                },
             });
         } catch (error) {
             console.error(error);

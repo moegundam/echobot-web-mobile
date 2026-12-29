@@ -1,17 +1,17 @@
 # Runtime dependencies validated with Python 3.12.
-setuptools==83.0.0
-msgpack==1.2.1
+setuptools==84.1.0
+msgpack==1.2.3
 fastapi==0.136.1
 uvicorn==0.46.0
 python-multipart==0.0.31
 pydantic==2.13.3
 loguru==0.7.3
 PyYAML==6.0.3
-Pillow==12.3.0
+Pillow==13.0.0
 openai==2.33.0
 redis==8.0.1
-mcp==2.0.0
-httpcore2==2.9.1
+mcp==2.2.0
+httpcore2==2.12.0
 jsonschema==4.26.0
 keyring==25.7.0
 
@@ -26,7 +26,7 @@ sherpa-onnx-core==1.13.0
 
 # Gateway adapters
 # Keep the shared gateway HTTP client above the current security floor.
-aiohttp==3.14.3
+aiohttp==3.14.4
 qq-botpy==1.2.1
 python-telegram-bot==22.7
 discord.py==2.7.1

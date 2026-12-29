@@ -98,7 +98,9 @@ export function addMessage(kind, content, label, options = {}) {
     syncMessageMeta(container, label, options);
     DOM.messages.appendChild(container);
     scheduleMathTypesetting(body);
-    scheduleMessagesScrollToBottom({ force: true });
+    if (!options.preserveScroll) {
+        scheduleMessagesScrollToBottom({ force: true });
+    }
     return messageId;
 }
 

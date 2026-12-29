@@ -1,0 +1,38 @@
+#character-tabs {
+    display: flex; flex-wrap: wrap; gap: 4px;
+    padding: 4px; border-radius: 10px; background: #eef3f3;
+}
+#character-tabs [role=tab] {
+    flex: 1 0 auto; color: #37555c; background: transparent; padding: 8px 12px;
+}
+#character-tabs [aria-selected=true] { background: var(--shell-accent-strong); color: white; }
+#character-profile-form [role=tabpanel][hidden] { display: none; }
+#character-profile-form [role=tabpanel]:not([hidden]) { display: grid; gap: 12px; min-width: 0; }
+#character-prompt { width: 100%; min-height: 35dvh; line-height: 1.7; font-size: 1rem; }
+.editor-lab { display: grid; gap: 10px; padding-block: 12px; }
+.editor-lab :is(p,h3) { margin: 0; line-height: 1.6; }
+.editor-lab :is(button,select) { min-height: 44px; padding-inline: 12px; }
+.editor-lab [role=status] { white-space: pre-wrap; overflow-wrap: anywhere; }
+#trial-message { display: block; margin-top: 6px; width: 100%; font-size: 1rem; }
+.character-preview-primary { justify-self: start; min-height: 44px; padding-inline: 14px; }
+@media (max-width: 780px) {
+    #characters-root .models-layout { display: grid; grid-template-columns: minmax(0,1fr); gap: 10px; }
+    #characters-root .model-profile-sidebar { padding: 8px; display: flex; gap: 8px; align-items: center; min-width: 0; }
+    #character-profile-create { width: auto; white-space: nowrap; padding-inline: 10px; flex: none; }
+    #character-profile-list { display: flex; gap: 6px; overflow-x: auto; min-width: 0; }
+    #character-profile-list button { flex: none; width: auto; max-width: 170px; min-height: 44px; padding: 8px 12px; }
+    #character-profile-list button small { display: none; }
+    #character-profile-list button span { display: block; grid-column: 2; }
+    #character-profile-form { padding: 12px; min-width: 0; gap: 10px; }
+    #character-profile-form .model-profile-form-header { gap: 8px; }
+    #character-profile-form .model-profile-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+    #character-profile-form .model-profile-actions button { flex: 1 1 auto; width: auto; padding: 6px 9px; min-height: 44px; }
+    .profile-secondary-menu { position: fixed; right: 12px; left: 12px; min-width: 0; }
+    #character-tabs [role=tab] { padding: 6px 9px; font-size: .9rem; }
+}
+
+@media (prefers-color-scheme: dark) {
+    #character-tabs { background: var(--shell-surface); }
+    #character-tabs [role=tab] { color: var(--shell-text); }
+    #character-tabs [aria-selected=true] { background: var(--shell-accent); }
+}

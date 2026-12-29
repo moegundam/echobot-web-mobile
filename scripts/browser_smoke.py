@@ -154,6 +154,8 @@ def _check_page(
     page.on("pageerror", lambda error: uncaught_errors.append(str(error)))
     url = f"{base_url}{page_path}"
     try:
+        # The CI matrix reuses one isolated context for multiple viewport sizes.
+        page.set_viewport_size({"width": viewport.width, "height": viewport.height})
         response = page.goto(url, wait_until="domcontentloaded", timeout=15000)
         if response is None or response.status >= 400:
             status = response.status if response is not None else "no response"
@@ -196,6 +198,8 @@ def _check_page(
                 f"{viewport.label} {page_path}: console error: {console_error}"
             )
         if screenshot_dir is not None:
+            page.wait_for_load_state("load")
+            page.evaluate("() => document.fonts.ready.then(() => true)")
             page_slug = (
                 page_path.strip("/")
                 .replace("/", "-")
@@ -206,6 +210,7 @@ def _check_page(
             page.screenshot(
                 path=screenshot_dir / f"{page_slug}-{viewport.label}.png",
                 full_page=False,
+                animations="disabled",
             )
     except Exception as exc:
         failures.append(f"{viewport.label} {page_path}: {exc}")

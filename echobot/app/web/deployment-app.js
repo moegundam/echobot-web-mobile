@@ -1,4 +1,4 @@
-import { initShellI18n } from "./shell-i18n.js?v=ux-public-1&uiux=2";
+import { initShellI18n } from "./shell-i18n.js?v=ux-public-1&uiux=2&scope=system";
 import { initShellDisplayMode } from "./shell-display-mode.js?v=site-public-6";
 import { requestJson } from "./modules/api.js";
 

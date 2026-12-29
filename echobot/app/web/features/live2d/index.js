@@ -1,5 +1,6 @@
 import { DOM } from "../../core/dom.js";
-import { appState } from "../../core/store.js";
+import { appState, live2dState } from "../../core/store.js";
+import { ensureLive2DEngine } from "../../modules/live2d-engine.js";
 import { readJson, removeStoredValue, writeJson } from "../../core/storage.js";
 import { createStageBackgroundController } from "./backgrounds.js?v=background-i18n-1";
 import { createLive2DConfigController } from "./config.js?v=site-public-6";
@@ -30,6 +31,7 @@ export function createLive2DModule(deps) {
     }
 
     let sceneController = null;
+    let consoleLive2DLoadToken = 0;
 
     const effectsController = createStageEffectsController({
         clamp,
@@ -109,6 +111,18 @@ export function createLive2DModule(deps) {
         },
     });
 
+    async function loadConsoleLive2D(live2dConfig) {
+        const loadToken = ++consoleLive2DLoadToken;
+        if (!live2dConfig?.available || !live2dConfig?.model_url) {
+            return modelController.loadLive2DModel(live2dConfig || {});
+        }
+        await ensureLive2DEngine();
+        if (loadToken !== consoleLive2DLoadToken) return false;
+        if (!live2dState.pixiApp) sceneController.initializePixiApplication();
+        if (loadToken !== consoleLive2DLoadToken) return false;
+        return modelController.loadLive2DModel(live2dConfig);
+    }
+
     const configController = createLive2DConfigController({
         responseToError,
         setRunStatus,
@@ -127,7 +141,7 @@ export function createLive2DModule(deps) {
             return backgroundController.normalizeStageConfig(...args);
         },
         loadLive2DModel(...args) {
-            return modelController.loadLive2DModel(...args);
+            return loadConsoleLive2D(...args);
         },
         loadSavedStageEffectsSettings(...args) {
             return effectsController.loadSavedStageEffectsSettings(...args);
@@ -173,8 +187,8 @@ export function createLive2DModule(deps) {
         handleStageEffectsInput: effectsController.handleStageEffectsInput,
         handleStageEffectsReset: effectsController.handleStageEffectsReset,
         handleStageWheel: modelController.handleStageWheel,
-        initializePixiApplication: sceneController.initializePixiApplication,
-        loadLive2DModel: modelController.loadLive2DModel,
+        initializePixiApplication() {},
+        loadLive2DModel: loadConsoleLive2D,
         renderLive2DControls: controlsController.renderLive2DControls,
         refreshLocalizedText() {
             configController.refreshLocalizedText?.();
