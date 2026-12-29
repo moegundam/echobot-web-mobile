@@ -1,8 +1,13 @@
-"""Development dependency review. The separate publish gate remains strict."""
+"""Keep raw scans and require complete release evidence for verified backports."""
+import argparse
 import json
 from pathlib import Path
+import runpy
 import subprocess
 import sys
+
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
 
 
 PATCHED_BACKPORTS = {
@@ -50,7 +55,44 @@ def verify_pillow_backport(report):
     return required
 
 
-def main(output):
+def locked_inventory():
+    locked = set()
+    verify_python = runpy.run_path(".ci/runtime-checks.py")["verify_python"]
+    for pin in verify_python(Path("requirements.txt").read_text()):
+        requirement = Requirement(pin)
+        if requirement.marker and not requirement.marker.evaluate():
+            continue
+        specifier, = requirement.specifier
+        locked.add((canonicalize_name(requirement.name), specifier.version))
+    return locked
+
+
+def validate_release(report, status, locked, verified, cdx, cdx_status):
+    pending = evaluate(report, status, verified_backports=verified)
+    if pending:
+        raise ValueError(f"Unresolved release findings: {pending}")
+    if cdx_status != status or cdx.get("bomFormat") != "CycloneDX":
+        raise ValueError("Inconsistent CycloneDX audit")
+    packages = report["dependencies"]
+    components = cdx["components"]
+    refs = {c["bom-ref"]: (canonicalize_name(c["name"]), c["version"]) for c in components}
+    observed = {(canonicalize_name(p["name"]), p["version"]) for p in packages}
+    if (observed != locked or set(refs.values()) != locked
+            or len(locked) != len(packages) or len(locked) != len(components)):
+        raise ValueError("Incomplete or inconsistent release inventory")
+    findings = [(canonicalize_name(p["name"]), p["version"], v["id"])
+                for p in packages for v in p["vulns"]]
+    sbom_findings = []
+    for finding in cdx.get("vulnerabilities", []):
+        if not finding.get("affects"):
+            raise ValueError("Unattributed SBOM finding")
+        for target in finding["affects"]:
+            sbom_findings.append((*refs[target["ref"]], finding["id"]))
+    if sorted(findings) != sorted(sbom_findings):
+        raise ValueError("Release scans disagree on affected packages")
+
+
+def main(output, release=None, cdx_status=None):
     output.parent.mkdir(parents=True, exist_ok=True)
     result = subprocess.run([
         sys.executable, "-m", "pip_audit", "--requirement", "requirements.txt",
@@ -59,6 +101,9 @@ def main(output):
     ], timeout=180, check=False)
     report = json.loads(output.read_text())
     verified = verify_pillow_backport(report)
+    if release is not None:
+        validate_release(report, result.returncode, locked_inventory(), verified,
+                         json.loads(release.read_text()), cdx_status)
     pending = evaluate(report, result.returncode, verified_backports=verified)
     if pending:
         print("Release pending upstream fixes. Retain full scan and recheck before publishing:", *pending)
@@ -70,4 +115,9 @@ def main(output):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--release", type=Path, metavar="CYCLONEDX_JSON")
+    parser.add_argument("--cdx-status", type=int)
+    args = parser.parse_args()
+    main(args.output, args.release, args.cdx_status)

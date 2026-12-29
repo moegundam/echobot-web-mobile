@@ -25,6 +25,7 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
@@ -51,7 +52,9 @@ jobs:
           python .ci/pillow_backport.py verify
 
       - name: Install browser runtime
-        run: python -m playwright install --with-deps chromium
+        run: |
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/echobot-browsers" >> "$GITHUB_ENV"
+          PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/echobot-browsers" python -m playwright install --with-deps chromium firefox webkit
 
       - name: Check JavaScript syntax
         run: |
@@ -97,22 +100,30 @@ jobs:
 
       - name: Audit Python dependencies
         run: |
-          python -m pip_audit \
-            --requirement requirements.txt \
-            --disable-pip \
-            --require-hashes
-          python -m pip_audit \
-            --requirement requirements.txt \
-            --disable-pip \
-            --require-hashes \
-            --format cyclonedx-json \
-            --output /tmp/python-sbom.cdx.json
+          cdx_status=0
+          python -m pip_audit --strict --requirement requirements.txt --disable-pip --require-hashes \
+            --format cyclonedx-json --output /tmp/python-sbom.cdx.json || cdx_status=$?
+          python .ci/audit-runtime.py /tmp/python-audit.json \
+            --release /tmp/python-sbom.cdx.json --cdx-status "$cdx_status"
 
       - name: Whitespace check
         run: git diff --check
 
       - name: Run tests
-        run: python -m pytest
+        run: |
+          npm ci --prefix .ci --ignore-scripts --no-fund --no-audit
+          npm audit --prefix .ci --package-lock-only --ignore-scripts --audit-level=high
+          node .ci/web-bundle.mjs
+          ECHOBOT_REQUIRE_WEB_BUNDLE=1 /bin/sh .ci/run-tests.sh
+
+      - name: Retain test results
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: echobot-tests-${{ github.sha }}
+          path: ci-output/*.xml
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Browser smoke
         run: |
@@ -192,6 +203,13 @@ jobs:
 
       - name: Build Docker image
         run: docker build --tag echobot-web-mobile:ci .
+
+      - name: Verify backport in the exact image to be exported
+        run: |
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            -v "$PWD/.ci/pillow_backport.py:/verify/.ci/pillow_backport.py:ro" \
+            -v "$PWD/security/pillow-backport.json:/verify/security/pillow-backport.json:ro" \
+            echobot-web-mobile:ci python /verify/.ci/pillow_backport.py verify > /tmp/image-pillow.json
 
       - name: Compose app replacement smoke
         run: |
@@ -321,6 +339,8 @@ jobs:
           name: echobot-supply-chain-${{ github.sha }}
           path: |
             /tmp/python-sbom.cdx.json
+            /tmp/python-audit.json
+            /tmp/image-pillow.json
             /tmp/image-sbom.cdx.json
             /tmp/ingress-sbom.cdx.json
             /tmp/trivy-image.json

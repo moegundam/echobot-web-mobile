@@ -75,7 +75,9 @@
       "/tmp/wp26-venv/bin/python .ci/pillow_backport.py verify",
       "python -m pip --python /tmp/wp26-venv/bin/python check",
       "/tmp/wp26-venv/bin/python scripts/validate_vulnerability_exceptions.py",
-      "/tmp/wp26-venv/bin/python .ci/audit-runtime.py ci-output/dependency-audit.json",
+      "mkdir -p ci-output",
+      "cdx_status=0; /tmp/wp26-venv/bin/python -m pip_audit --strict --requirement requirements.txt --disable-pip --require-hashes --format cyclonedx-json --output ci-output/python-sbom.cdx.json || cdx_status=$?",
+      "/tmp/wp26-venv/bin/python .ci/audit-runtime.py ci-output/dependency-audit.json --release ci-output/python-sbom.cdx.json --cdx-status \"$cdx_status\"",
       "/tmp/wp26-venv/bin/python -c \"from pathlib import Path; import playwright, sys; (Path(sys.prefix) / 'bin/node').symlink_to(Path(playwright.__file__).parent / 'driver/node')\"",
       "/tmp/wp26-venv/bin/node --version",
       "mkdir -p /tmp/wp26-home /tmp/wp26-tmp && env -i PATH=\"/tmp/wp26-venv/bin:/usr/local/bin:/usr/bin:/bin\" HOME=/tmp/wp26-home TMPDIR=/tmp/wp26-tmp LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 ECHOBOT_ASR_SHERPA_AUTO_DOWNLOAD=false ECHOBOT_VAD_SILERO_AUTO_DOWNLOAD=false ECHOBOT_TTS_KOKORO_AUTO_DOWNLOAD=false GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=\"$CI_PROJECT_DIR\" ECHOBOT_REQUIRE_WEB_BUNDLE=1 ECHOBOT_FLOW_SCREENSHOTS=ci-output/flows PLAYWRIGHT_BROWSERS_PATH=\"$PLAYWRIGHT_BROWSERS_PATH\" /bin/sh .ci/run-tests.sh"
@@ -91,6 +93,7 @@
       },
       "paths": [
         "ci-output/dependency-audit.json",
+        "ci-output/python-sbom.cdx.json",
         "ci-output/junit.xml",
         "ci-output/browser.xml",
         "ci-output/flows/"

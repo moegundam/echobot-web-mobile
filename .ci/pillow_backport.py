@@ -256,6 +256,7 @@ def verify() -> None:
         raise ValueError("Installed Pillow backport provenance does not match source record")
     _verify_wheel_record(package, target, package / "_echobot_pillow_backport.json")
     _verify_behavior(target)
+    print(json.dumps(installed, ensure_ascii=False, sort_keys=True))
 
 
 if __name__ == "__main__":

@@ -24,6 +24,8 @@ def test_runtime_artifacts_required_by_source_build():
     assert any("pillow_backport.py apply" in line for line in ci["unit-tests"]["script"])
     assert any("pillow_backport.py verify" in line for line in ci["unit-tests"]["script"])
     assert "ci-output/dependency-audit.json" in ci["unit-tests"]["artifacts"]["paths"]
+    assert "ci-output/python-sbom.cdx.json" in ci["unit-tests"]["artifacts"]["paths"]
+    assert any("--release ci-output/python-sbom.cdx.json" in line for line in ci["unit-tests"]["script"])
 
 
 def test_audit_distinguishes_pending_upstream_from_broken_or_actionable_results():
@@ -70,3 +72,39 @@ def test_prepared_variants_match_runtime_contract(tmp_path):
     assert len({entry["sha256"] for entry in result["variants"].values()}) == 3
     assert len(result["input_sha256"]) == 64
     assert result["ingress"].startswith("cgr.dev/chainguard/nginx@sha256:")
+
+
+def test_release_requires_exact_inventory_and_matching_raw_findings():
+    gate = runpy.run_path(str(ROOT / ".ci/audit-runtime.py"))
+    validate = gate["validate_release"]
+    package = {"name": "pillow", "version": "13.0.0",
+               "vulns": [{"id": "CVE-2026-137940", "fix_versions": []}]}
+    report = {"dependencies": [package]}
+    locked = {("pillow", "13.0.0")}
+    cdx = {"bomFormat": "CycloneDX",
+           "components": [{"name": "Pillow", "version": "13.0.0", "bom-ref": "p"}],
+           "vulnerabilities": [{"id": "CVE-2026-137940", "affects": [{"ref": "p"}]}]}
+    verified = gate["PATCHED_BACKPORTS"]
+    validate(report, 1, locked, verified, cdx, 1)
+    for changes in (
+        {"verified": set()}, {"locked": locked | {("other", "1")}},
+        {"cdx": dict(cdx, vulnerabilities=[])}, {"cdx_status": 0}, {"status": 2},
+        {"cdx": dict(cdx, components=[])}, {"cdx_status": 2},
+    ):
+        args = dict(report=report, status=1, locked=locked, verified=verified, cdx=cdx, cdx_status=1)
+        with pytest.raises(ValueError):
+            validate(**{**args, **changes})
+    package["vulns"][0]["fix_versions"] = ["13.1.0"]
+    with pytest.raises(ValueError):
+        validate(report, 1, locked, verified, cdx, 1)
+    package["vulns"][0] = {"id": "CVE-other", "fix_versions": []}
+    cdx["vulnerabilities"][0]["id"] = "CVE-other"
+    with pytest.raises(ValueError):
+        validate(report, 1, locked, verified, cdx, 1)
+
+
+def test_release_verifies_built_image_before_exporting_it():
+    ci = (ROOT / ".github/workflows/ci.yml").read_text()
+    assert "--release" in ci and "--ignore-vuln" not in ci
+    assert ci.index("docker build --tag") < ci.index("/verify/.ci/pillow_backport.py verify") < ci.index("docker save")
+    assert "python-audit.json" in ci and "image-pillow.json" in ci

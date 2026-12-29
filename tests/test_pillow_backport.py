@@ -48,3 +48,19 @@ def test_backport_rejects_unexpected_source(tmp_path):
     with pytest.raises(ValueError, match="Unexpected upstream"):
         BACKPORT["_patched_source"](tmp_path)
     assert target.read_bytes() == b"changed"
+
+
+def test_tampered_binary_fails_before_loading_native_code(tmp_path, monkeypatch):
+    import json
+    import pytest
+
+    target = tmp_path / "example.so"
+    target.write_bytes(b"corrupt fixture")
+    metadata = {**BACKPORT["_record"](), "extension_sha256": "0" * 64}
+    (tmp_path / "_echobot_pillow_backport.json").write_text(json.dumps(metadata, ensure_ascii=False))
+    namespace = BACKPORT["verify"].__globals__
+    monkeypatch.setitem(namespace, "_pillow_package", lambda: tmp_path)
+    monkeypatch.setitem(namespace, "_extension_target", lambda package: target)
+    monkeypatch.setitem(namespace, "_verify_behavior", lambda path: pytest.fail("unsafe import"))
+    with pytest.raises(ValueError, match="provenance"):
+        BACKPORT["verify"]()
