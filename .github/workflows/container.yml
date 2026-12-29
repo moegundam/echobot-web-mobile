@@ -26,6 +26,7 @@ jobs:
   publish:
     name: Build and publish image
     needs: verify
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[verify-only]')
     runs-on: ubuntu-latest
     permissions:
       attestations: write

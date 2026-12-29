@@ -115,6 +115,17 @@ class RepositoryQualityTests(unittest.TestCase):
         self.assertLess(immutable_push, mutable_push)
         self.assertNotRegex(container, r"(?m)^\s*docker build(?:\s|\\)")
 
+    def test_verify_only_push_keeps_ci_and_skips_registry_writes(self) -> None:
+        workflow = ROOT / ".github/workflows/container.yml"
+        jobs = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]
+        self.assertNotIn("if", jobs["verify"])
+        self.assertEqual(jobs["verify"]["uses"], "./.github/workflows/ci.yml")
+        self.assertEqual(jobs["publish"]["needs"], "verify")
+        self.assertEqual(
+            jobs["publish"].get("if"),
+            "github.event_name != 'push' || !contains(github.event.head_commit.message, '[verify-only]')",
+        )
+
     def test_container_vulnerability_exceptions_are_empty_and_governed(self) -> None:
         policy_path = ROOT / "security" / "container-vulnerability-exceptions.yml"
         policy = yaml.safe_load(policy_path.read_text(encoding="utf-8"))
